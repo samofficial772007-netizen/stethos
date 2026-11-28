@@ -61,12 +61,14 @@
     </section>
 
     <section id="results" class="results panel" hidden>
-      <div class="capture-heading"><div class="section-title"><span class="number">2</span><span>SIGNAL ANALYSIS</span></div><span class="demo-tag">BACKEND FEATURES</span></div>
+      <div class="capture-heading"><div class="section-title"><span class="number">2</span><span>SIGNAL ANALYSIS</span></div><span class="demo-tag" id="analysisTag">BACKEND FEATURES</span></div>
       <div class="result-grid">
         <div class="health-card">
-          <span class="result-label">SIGNAL SUMMARY</span>
-          <strong id="healthVerdict">Acoustic profile captured</strong>
+          <span class="result-label">MACHINE HEALTH</span>
+          <div class="health-score-row"><strong id="healthScore">—</strong><span class="health-max">/100</span></div>
+          <strong id="healthVerdict" class="verdict unknown">Awaiting analysis</strong>
           <p id="healthText">The backend extracted acoustic measurements from this clip. A trained fault model is not connected yet.</p>
+          <div class="health-bar"><span id="healthBarFill"></span></div>
         </div>
         <div class="metrics">
           <div><span>DURATION</span><strong id="durationValue">—</strong></div>
@@ -75,9 +77,23 @@
           <div><span>RMS LEVEL</span><strong id="rmsValue">—</strong></div>
           <div><span>SPECTRAL CENTROID</span><strong id="centroidValue">—</strong></div>
           <div><span>ZERO-CROSSING RATE</span><strong id="zcrValue">—</strong></div>
+          <div><span>ANOMALY SCORE</span><strong id="anomalyValue">—</strong></div>
+          <div><span>MODEL</span><strong id="modelValue">—</strong></div>
         </div>
       </div>
-      <p class="disclaimer">Prototype only: these measurements come from the FastAPI backend (librosa). No trained fault-detection model is connected yet, so nothing here diagnoses machinery.</p>
+      <p class="disclaimer" id="analysisDisclaimer">Prototype only: these measurements come from the FastAPI backend (librosa). No trained fault-detection model is connected yet, so nothing here diagnoses machinery.</p>
+    </section>
+
+    <section id="alertsPanel" class="alerts panel" hidden>
+      <div class="capture-heading"><div class="section-title"><span class="number">!</span><span>ACTIVE ALERTS</span></div><span class="demo-tag">UNACKNOWLEDGED</span></div>
+      <div id="alertList" class="alert-list"></div>
+    </section>
+
+    <section id="historyPanel" class="history panel">
+      <div class="capture-heading"><div class="section-title"><span class="number">3</span><span>DETECTION HISTORY</span></div><span class="demo-tag">SQLITE</span></div>
+      <div id="historyList" class="history-list">
+        <p class="empty-state">No analyses yet. Run your first check above.</p>
+      </div>
     </section>
 
     <section class="roadmap">

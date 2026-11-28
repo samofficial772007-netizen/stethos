@@ -126,31 +126,35 @@ def split_windows(
 
 
 def _compute_feature_arrays(audio: np.ndarray) -> dict[str, np.ndarray]:
-    """Compute frame-level acoustic arrays for one fixed-length clip."""
-    rms = librosa.feature.rms(
-        y=audio, frame_length=N_FFT, hop_length=HOP_LENGTH
-    )[0]
+    """Compute frame-level acoustic arrays for one fixed-length clip.
+
+    The STFT is computed once and reused by every spectral feature. Calling
+    each librosa function with `y=` would recompute it four or five times.
+    """
+    stft = librosa.stft(audio, n_fft=N_FFT, hop_length=HOP_LENGTH)
+    magnitude = np.abs(stft)
+    power = magnitude ** 2
+
+    rms = librosa.feature.rms(S=magnitude, frame_length=N_FFT)[0]
     centroid = librosa.feature.spectral_centroid(
-        y=audio, sr=SAMPLE_RATE, n_fft=N_FFT, hop_length=HOP_LENGTH
+        S=magnitude, sr=SAMPLE_RATE
     )[0]
     bandwidth = librosa.feature.spectral_bandwidth(
-        y=audio, sr=SAMPLE_RATE, n_fft=N_FFT, hop_length=HOP_LENGTH
+        S=magnitude, sr=SAMPLE_RATE
     )[0]
     rolloff = librosa.feature.spectral_rolloff(
-        y=audio, sr=SAMPLE_RATE, n_fft=N_FFT, hop_length=HOP_LENGTH
+        S=magnitude, sr=SAMPLE_RATE
     )[0]
     zero_crossing = librosa.feature.zero_crossing_rate(
         audio, frame_length=N_FFT, hop_length=HOP_LENGTH
     )[0]
-    flatness = librosa.feature.spectral_flatness(
-        y=audio, n_fft=N_FFT, hop_length=HOP_LENGTH
-    )[0]
+    flatness = librosa.feature.spectral_flatness(S=magnitude)[0]
+
+    mel = librosa.feature.melspectrogram(
+        S=power, sr=SAMPLE_RATE, n_mels=N_MELS
+    )
     mfcc = librosa.feature.mfcc(
-        y=audio,
-        sr=SAMPLE_RATE,
-        n_mfcc=N_MFCC,
-        n_fft=N_FFT,
-        hop_length=HOP_LENGTH,
+        S=librosa.power_to_db(mel), n_mfcc=N_MFCC
     )
     mfcc_delta = librosa.feature.delta(mfcc)
 
@@ -202,12 +206,12 @@ def extract_feature_vector(audio: np.ndarray) -> np.ndarray:
     return vector
 
 
-def extract_audio_features(file_path: str | Path) -> dict:
+def summarize_audio(audio: np.ndarray) -> dict:
     """Return the human-readable summary used by the frontend.
 
     The keys are kept stable because static/script.js reads them directly.
     """
-    audio = load_audio(file_path)
+    audio = np.asarray(audio, dtype=np.float32)
     clip = fix_length(audio)
     arrays = _compute_feature_arrays(clip)
 
@@ -233,6 +237,11 @@ def extract_audio_features(file_path: str | Path) -> dict:
         raise ValueError("Feature extraction produced invalid values.")
 
     return features
+
+
+def extract_audio_features(file_path: str | Path) -> dict:
+    """Load a file and return the frontend summary."""
+    return summarize_audio(load_audio(file_path))
 
 
 def extract_mel_spectrogram(audio: np.ndarray) -> np.ndarray:

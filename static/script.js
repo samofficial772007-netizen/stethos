@@ -197,8 +197,29 @@ function formatDbfs(rms) {
   return `${(20 * Math.log10(rms)).toFixed(1)} dBFS`;
 }
 
+const STATUS_LABELS = {
+  healthy: 'Healthy',
+  watch: 'Monitor',
+  abnormal: 'Abnormal',
+  unknown: 'Unscored'
+};
+
+function escapeHtml(value) {
+  return String(value).replace(/[&<>"']/g, character => ({
+    '&': '&amp;',
+    '<': '&lt;',
+    '>': '&gt;',
+    '"': '&quot;',
+    "'": '&#39;'
+  }[character]));
+}
+
 function renderAnalysis(data) {
   const features = data.features;
+  const analysis = data.analysis || {};
+  const available = analysis.available === true;
+  const score = available ? Number(analysis.health_score) : null;
+
   document.getElementById('durationValue').textContent = `${features.duration_seconds.toFixed(2)} sec`;
   document.getElementById('sampleRateValue').textContent = `${Math.round(features.sample_rate).toLocaleString()} Hz`;
   document.getElementById('sizeValue').textContent = humanSize(data.size_bytes);
@@ -206,11 +227,118 @@ function renderAnalysis(data) {
   document.getElementById('centroidValue').textContent = `${Math.round(features.spectral_centroid_mean).toLocaleString()} Hz`;
   document.getElementById('zcrValue').textContent = `${(features.zero_crossing_rate_mean * 100).toFixed(1)}%`;
 
-  const featureCount = Object.keys(features).length;
-  document.getElementById('healthVerdict').textContent = 'Acoustic profile captured';
-  document.getElementById('healthText').textContent = `The backend extracted ${featureCount} measurements from this clip — RMS, spectral shape, zero-crossing rate and 13 MFCCs. A trained fault model is not connected yet, so this is a measurement, not a diagnosis.`;
+  const healthScore = document.getElementById('healthScore');
+  const verdict = document.getElementById('healthVerdict');
+  const healthText = document.getElementById('healthText');
+  const bar = document.getElementById('healthBarFill');
+  const tag = document.getElementById('analysisTag');
+  const disclaimer = document.getElementById('analysisDisclaimer');
+  const anomalyValue = document.getElementById('anomalyValue');
+  const modelValue = document.getElementById('modelValue');
+
+  if (available && Number.isFinite(score)) {
+    const status = analysis.status || 'unknown';
+    const rawScore = Number(analysis.anomaly_score);
+
+    healthScore.textContent = Math.round(score);
+    verdict.textContent = STATUS_LABELS[status] || status;
+    verdict.className = `verdict ${status}`;
+    const note = analysis.note || `The model compared this clip with normal ${analysis.machine_type || 'machine'} sounds. Health is relative to that training baseline, not a certified diagnosis.`;
+    healthText.textContent = note;
+    bar.style.width = `${Math.max(0, Math.min(100, score))}%`;
+    bar.style.background = status === 'healthy'
+      ? 'var(--color-success)'
+      : status === 'watch'
+        ? 'var(--color-accent)'
+        : 'var(--color-danger)';
+    tag.textContent = `MODEL: ${(analysis.model || 'ISOLATION FOREST').toUpperCase()}`;
+    disclaimer.textContent = analysis.note || 'Prototype only: the health score is calibrated on normal training recordings. It is not a validated industrial diagnosis.';
+    anomalyValue.textContent = Number.isFinite(rawScore) ? rawScore.toFixed(3) : '—';
+    modelValue.textContent = analysis.model || 'Isolation Forest';
+  } else {
+    healthScore.textContent = '—';
+    verdict.textContent = 'Measurements only';
+    verdict.className = 'verdict unknown';
+    healthText.textContent = 'The backend extracted acoustic measurements. No trained model is installed, so no health verdict is available.';
+    bar.style.width = '0%';
+    tag.textContent = 'BACKEND FEATURES';
+    disclaimer.textContent = 'Prototype only: these measurements come from the FastAPI backend (librosa). No trained fault-detection model is connected yet.';
+    anomalyValue.textContent = '—';
+    modelValue.textContent = 'Not loaded';
+  }
+
   results.hidden = false;
   results.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+async function loadHistory() {
+  const list = document.getElementById('historyList');
+  try {
+    const response = await fetch('/api/history?limit=10');
+    if (!response.ok) return;
+    const data = await response.json();
+    const items = data.items || [];
+
+    if (!items.length) {
+      list.innerHTML = '<p class="empty-state">No analyses yet. Run your first check above.</p>';
+      return;
+    }
+
+    list.innerHTML = items.map(item => {
+      const status = item.status || 'unknown';
+      const score = item.health_score == null ? '—' : Math.round(item.health_score);
+      const when = new Date(item.created_at).toLocaleString();
+      return `<div class="history-item">
+        <div><strong>${escapeHtml(item.filename)}</strong><span>${escapeHtml(when)} · ${escapeHtml(item.machine_type || 'unknown')}</span></div>
+        <span class="history-status ${escapeHtml(status)}">${escapeHtml(STATUS_LABELS[status] || status)}</span>
+        <span class="history-score">${score}</span>
+      </div>`;
+    }).join('');
+  } catch {
+    /* History is optional; keep the main analysis usable. */
+  }
+}
+
+async function loadAlerts() {
+  const panel = document.getElementById('alertsPanel');
+  const list = document.getElementById('alertList');
+  try {
+    const response = await fetch('/api/alerts?limit=5&unacknowledged_only=true');
+    if (!response.ok) return;
+    const data = await response.json();
+    const items = data.items || [];
+
+    panel.hidden = items.length === 0;
+    if (!items.length) {
+      list.innerHTML = '';
+      return;
+    }
+
+    list.innerHTML = items.map(item => `
+      <div class="alert-item">
+        <div><strong>${escapeHtml(item.filename)}</strong><span>${escapeHtml(item.message)}</span></div>
+        <button class="clear-btn" data-alert-id="${item.id}" aria-label="Acknowledge alert">✓</button>
+      </div>
+    `).join('');
+
+    list.querySelectorAll('[data-alert-id]').forEach(button => {
+      button.addEventListener('click', () => acknowledgeAlert(button.dataset.alertId));
+    });
+  } catch {
+    /* Alerts are optional. */
+  }
+}
+
+async function acknowledgeAlert(alertId) {
+  try {
+    const response = await fetch(`/api/alerts/${alertId}/acknowledge`, { method: 'POST' });
+    if (response.ok) {
+      await loadAlerts();
+      await loadHistory();
+    }
+  } catch {
+    /* Ignore a failed acknowledgement and keep the page usable. */
+  }
 }
 
 analyzeBtn.addEventListener('click', async () => {
@@ -234,8 +362,10 @@ analyzeBtn.addEventListener('click', async () => {
     }
 
     renderAnalysis(payload);
+    await loadHistory();
+    await loadAlerts();
     setStatus('ANALYSIS COMPLETE');
-    setMessage('Backend analysis complete. Measurements are real; fault classification is not connected yet.');
+    setMessage('Analysis complete. The health score is relative to the normal training baseline.');
   } catch (error) {
     setStatus('ANALYSIS FAILED');
     setMessage(error.message || 'Could not analyze this audio. Please try again.', true);
@@ -244,3 +374,6 @@ analyzeBtn.addEventListener('click', async () => {
     analyzeBtn.innerHTML = 'Analyze again <span>↗</span>';
   }
 });
+
+loadHistory();
+loadAlerts();

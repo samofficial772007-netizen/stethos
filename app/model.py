@@ -1,0 +1,138 @@
+"""Load and run the trained Stethos anomaly-detection model.
+
+The saved artifact contains the sklearn model plus the exact feature order and
+calibration values it was trained with. Loading validates the feature order so
+a stale model can never silently receive the wrong columns.
+"""
+
+from __future__ import annotations
+
+import logging
+import os
+from pathlib import Path
+
+import joblib
+import numpy as np
+
+from app.audio_features import FEATURE_NAMES
+
+logger = logging.getLogger(__name__)
+
+BASE_DIR = Path(__file__).resolve().parent.parent
+DEFAULT_MODEL_PATH = BASE_DIR / "models" / "fan_isolation_forest.joblib"
+
+REQUIRED_KEYS = {"model", "feature_names", "threshold", "calibration"}
+
+
+def get_model_path() -> Path:
+    """Allow tests and deployments to override the model location."""
+    return Path(os.environ.get("STETHOS_MODEL_PATH", DEFAULT_MODEL_PATH))
+
+
+class AnomalyModel:
+    """Thin wrapper around the sklearn Isolation Forest artifact."""
+
+    def __init__(self, artifact: dict) -> None:
+        missing = REQUIRED_KEYS - set(artifact)
+        if missing:
+            raise ValueError(
+                f"Model artifact is missing keys: {sorted(missing)}"
+            )
+
+        self.model = artifact["model"]
+        self.feature_names = list(artifact["feature_names"])
+        self.threshold = float(artifact["threshold"])
+        self.score_low = float(artifact["calibration"]["low"])
+        self.score_high = float(artifact["calibration"]["high"])
+        model_type = str(artifact.get("model_type", "IsolationForest"))
+        if model_type == "IsolationForest" and hasattr(self.model, "named_steps"):
+            model_type = "IsolationForest+Scaler"
+        self.model_type = model_type
+        self.machine_type = str(artifact.get("machine_type", "unknown"))
+        self.created_at = artifact.get("created_at")
+        evaluation = artifact.get("evaluation") or {}
+        self.evaluation = {
+            "roc_auc": evaluation.get("roc_auc"),
+            "recall": evaluation.get("recall"),
+            "precision": evaluation.get("precision"),
+            "f1": evaluation.get("f1"),
+        }
+
+        if self.feature_names != FEATURE_NAMES:
+            raise ValueError(
+                "Model feature order does not match the current pipeline. "
+                "Retrain the model with ml/train_baseline.py."
+            )
+
+        if self.score_high <= self.score_low:
+            raise ValueError("Model calibration range is invalid.")
+
+    def predict(self, vector: np.ndarray) -> dict:
+        vector = np.asarray(vector, dtype=np.float32).reshape(1, -1)
+
+        if vector.shape[1] != len(self.feature_names):
+            raise ValueError(
+                f"Expected {len(self.feature_names)} features, "
+                f"got {vector.shape[1]}."
+            )
+
+        score = float(self.model.decision_function(vector)[0])
+
+        span = self.score_high - self.score_low
+        health = 100.0 * (score - self.score_low) / span
+        health = float(np.clip(health, 0.0, 100.0))
+
+        if score < self.threshold:
+            status = "abnormal"
+        elif health < 40.0:
+            status = "watch"
+        else:
+            status = "healthy"
+
+        evaluation_note = ""
+        roc_auc = self.evaluation.get("roc_auc")
+        recall = self.evaluation.get("recall")
+        if roc_auc is not None and recall is not None and (roc_auc < 0.65 or recall < 0.2):
+            evaluation_note = (
+                " Baseline evaluation on held-out fan data was weak "
+                f"(ROC-AUC {roc_auc:.3f}, recall {recall:.3f}); treat as experimental."
+            )
+
+        return {
+            "available": True,
+            "model": self.model_type,
+            "machine_type": self.machine_type,
+            "status": status,
+            "is_anomaly": status == "abnormal",
+            "health_score": round(health, 1),
+            "anomaly_score": round(score, 6),
+            "threshold": round(self.threshold, 6),
+            "trained_at": self.created_at,
+            "evaluation": self.evaluation,
+            "note": (
+                "Relative score calibrated on normal training sounds. "
+                "Not a certified industrial diagnosis." + evaluation_note
+            ),
+        }
+
+
+def load_model(path: Path | None = None) -> AnomalyModel | None:
+    """Load the artifact, or return None when no model is installed yet."""
+    model_path = path or get_model_path()
+
+    if not model_path.is_file():
+        logger.warning(
+            "No model found at %s; analysis will run without a health verdict.",
+            model_path,
+        )
+        return None
+
+    artifact = joblib.load(model_path)
+    model = AnomalyModel(artifact)
+    logger.info(
+        "Loaded %s model for %s from %s",
+        model.model_type,
+        model.machine_type,
+        model_path,
+    )
+    return model

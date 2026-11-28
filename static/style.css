@@ -626,18 +626,55 @@ audio {
   letter-spacing: .8px;
 }
 
-.health-card strong {
-  display: block;
-  margin: 10px 0;
-  color: var(--color-accent);
-  font: 700 27px / 1.1 var(--font-display);
+.health-score-row {
+  display: flex;
+  align-items: baseline;
+  gap: 4px;
+  margin: 8px 0 2px;
 }
+
+#healthScore {
+  color: var(--color-text);
+  font: 700 42px / 1 var(--font-display);
+}
+
+.health-max {
+  color: var(--color-muted);
+  font: 12px var(--font-mono);
+}
+
+.verdict {
+  display: block;
+  margin: 8px 0 10px;
+  font: 700 20px / 1.2 var(--font-display);
+}
+
+.verdict.healthy { color: var(--color-success); }
+.verdict.watch { color: var(--color-accent); }
+.verdict.abnormal { color: var(--color-danger); }
+.verdict.unknown { color: var(--color-muted); }
 
 .health-card p {
   margin: 0;
   color: var(--color-text-soft);
   font-size: 11px;
   line-height: 1.7;
+}
+
+.health-bar {
+  height: 6px;
+  margin-top: 14px;
+  border-radius: 999px;
+  background: rgb(255 255 255 / 10%);
+  overflow: hidden;
+}
+
+#healthBarFill {
+  display: block;
+  width: 0;
+  height: 100%;
+  background: var(--color-muted);
+  transition: width .25s ease, background-color .25s ease;
 }
 
 .metrics {
@@ -668,6 +705,84 @@ audio {
   color: var(--color-muted);
   font-size: 10px;
   line-height: 1.65;
+}
+
+.alerts,
+.history {
+  margin-top: 18px;
+  padding: 22px 24px;
+}
+
+.alert-list,
+.history-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.alert-item,
+.history-item {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 12px;
+  align-items: center;
+  padding: 14px 16px;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-sm);
+  background: var(--color-surface-soft);
+}
+
+.alert-item strong,
+.history-item strong {
+  display: block;
+  font-size: 11px;
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.alert-item span,
+.history-item span {
+  display: block;
+  margin-top: 4px;
+  color: var(--color-muted);
+  font-size: 10px;
+  line-height: 1.5;
+}
+
+.alert-item {
+  border-color: rgb(255 102 102 / 35%);
+}
+
+.history-item {
+  grid-template-columns: minmax(0, 1fr) auto auto;
+}
+
+.history-status {
+  padding: 5px 8px;
+  border-radius: 4px;
+  font: 8px var(--font-mono);
+  letter-spacing: .6px;
+  text-transform: uppercase;
+  white-space: nowrap;
+}
+
+.history-status.healthy { color: var(--color-success); background: rgb(98 212 154 / 12%); }
+.history-status.watch { color: var(--color-accent); background: rgb(255 181 27 / 12%); }
+.history-status.abnormal { color: var(--color-danger); background: rgb(255 102 102 / 12%); }
+.history-status.unknown { color: var(--color-muted); background: rgb(255 255 255 / 06%); }
+
+.history-score {
+  min-width: 42px;
+  text-align: right;
+  color: var(--color-text);
+  font: 700 14px var(--font-display);
+}
+
+.empty-state {
+  margin: 0;
+  padding: 14px 0 2px;
+  color: var(--color-muted);
+  font-size: 11px;
 }
 
 /* 10. Prototype roadmap */
@@ -1158,6 +1273,15 @@ footer span:last-child {
   .result-grid,
   .roadmap-grid {
     grid-template-columns: 1fr;
+  }
+
+  .history-item {
+    grid-template-columns: minmax(0, 1fr) auto;
+  }
+
+  .history-score {
+    grid-column: 2;
+    text-align: left;
   }
 
   .health-card {

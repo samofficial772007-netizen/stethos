@@ -1,84 +1,86 @@
 # Stethos — Machine Acoustic Anomaly Detection
 
-Stethos is a software project in development that aims to identify unusual patterns in machine sounds using audio processing and machine learning.
+Stethos is a local prototype for machine-sound screening. It extracts acoustic features from WAV audio, runs a baseline anomaly model trained on normal sounds, stores analysis history/alerts in SQLite, and displays results in a simple web UI.
 
-## Current Progress
+> **Status: experimental prototype.** The current fan baseline model runs end-to-end, but held-out evaluation was weak (ROC-AUC ~0.528, recall ~0.013). Do not treat outputs as validated fault diagnosis.
 
-- HTML, CSS and JavaScript frontend
-- FastAPI backend
-- Health-check endpoint
-- WAV upload endpoint with real acoustic feature extraction
-- Measurements displayed in the frontend
-- Interactive API documentation
+## Current capabilities
 
-## Technology Stack
+- FastAPI backend + static frontend
+- WAV upload and browser recording (converted to WAV client-side)
+- Fixed 51-feature acoustic contract (16 kHz mono, 5 s clips)
+- Isolation Forest baseline training script (`ml/train_baseline.py`)
+- Model inference in `/api/analyze` with health score/status
+- SQLite history and abnormal alerts
+- API docs via FastAPI `/docs`
 
-- **Frontend:** HTML, CSS, JavaScript
-- **Backend:** Python, FastAPI
-- **Audio processing:** Librosa, NumPy
-- **Machine learning:** Scikit-learn Isolation Forest (planned)
-- **Database:** SQLite (planned)
+## API endpoints
 
-## API Endpoints
+| Method | Path | Description |
+|---|---|---|
+| GET | `/` | Frontend |
+| GET | `/api/health` | Service/model status |
+| POST | `/api/analyze` | Analyze WAV, return features + model verdict, save history |
+| GET | `/api/history?limit=20` | Recent analyses |
+| GET | `/api/alerts?limit=20&unacknowledged_only=false` | Alerts |
+| POST | `/api/alerts/{id}/acknowledge` | Acknowledge an alert |
 
-| Method | Path           | Description                                              |
-| ------ | -------------- | -------------------------------------------------------- |
-| GET    | `/`            | Frontend                                                 |
-| GET    | `/api/health`  | Health check                                             |
-| POST   | `/api/analyze` | Upload a WAV file and extract acoustic features          |
+## Quick start (Windows PowerShell)
 
-`/api/analyze` returns duration, sample rate, RMS, spectral centroid/bandwidth/rolloff, zero-crossing rate and 13 MFCC means.
+```powershell
+cd D:\stehos
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+pip install -r requirements-dev.txt  # optional, for tests/dev
+```
 
-## Run Locally
+Run tests:
 
-1. Clone the repository:
+```powershell
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
+```
 
-   ```bash
-   git clone https://github.com/samofficial772007-netizen/stethos.git
-   cd stethos
-   ```
+Train the fan baseline (requires dataset at `D:\samples\fan`):
 
-2. Create and activate a Python virtual environment.
+```powershell
+.\.venv\Scripts\python.exe ml\train_baseline.py --data-dir D:\samples\fan --output models\fan_isolation_forest.joblib
+```
 
-   On Windows:
+Start the app:
 
-   ```powershell
-   python -m venv .venv
-   .\.venv\Scripts\Activate.ps1
-   ```
+```powershell
+.\.venv\Scripts\python.exe -m uvicorn app.main:app --reload
+```
 
-3. Install the project dependencies:
+Open:
 
-   ```bash
-   pip install -r requirements.txt
-   ```
+- Frontend: http://127.0.0.1:8000
+- Health: http://127.0.0.1:8000/api/health
+- Docs: http://127.0.0.1:8000/docs
 
-4. Start the backend:
+## Project layout
 
-   ```bash
-   python -m uvicorn app.main:app --reload
-   ```
+```text
+app/        FastAPI app, feature extraction, model loading, SQLite
+ml/         Training/evaluation scripts
+static/     Frontend HTML/CSS/JS
+tests/      Unit/API tests
+docs/       Development notes
+models/     Local model artifacts (gitignored)
+```
 
-5. Open the application:
+## Model notes
 
-   - Frontend: http://127.0.0.1:8000
-   - Health check: http://127.0.0.1:8000/api/health
-   - API documentation: http://127.0.0.1:8000/docs
+- Model: `IsolationForest` + `StandardScaler` on 51 summary features.
+- Trained on normal clips only; anomalies are "unlike normal", not fault-type labels.
+- Health score is relative to normal training calibration.
+- Current fan evaluation is weak; investigate features, scaling, thresholding, and alternative lightweight baselines before relying on it.
 
-Microphone recordings are converted to WAV in the browser before upload, so the backend only needs to handle WAV files.
+## Data/license
 
-## Roadmap
-
-- [x] Verify WAV audio uploads
-- [x] Extract acoustic features from recordings
-- [ ] Build and evaluate an anomaly-detection model
-- [ ] Connect model predictions to the frontend
-- [ ] Store analysis history
-
-## Project Status
-
-**Working prototype.** The backend extracts real acoustic measurements from uploaded audio. No trained fault-detection model is connected yet, so the app does not diagnose machine faults.
+The local workflow expects DCASE/MIMII-style folders under `D:\samples`. Confirm the exact dataset license before publishing. Original MIMII: CC BY-SA 4.0; MIMII DG/DUE: CC BY-NC-SA 4.0. Do not commit raw audio or large model binaries.
 
 ## Disclaimer
 
-Stethos is a development project and is not currently a validated industrial safety or predictive-maintenance system.
+Stethos is a development prototype and is **not** a validated industrial safety or predictive-maintenance system.
