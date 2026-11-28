@@ -43,11 +43,12 @@ function humanSize(bytes) {
 function showAudio(file, url, duration = null) {
   selectedAudio = file;
   audioName.textContent = file.name;
-  audioMeta.textContent = `${humanSize(file.size)} · Ready for demo analysis`;
+  audioMeta.textContent = `${humanSize(file.size)} · Ready for analysis`;
   audioPreview.hidden = false;
   audioPlayer.src = url;
   audioPlayer.hidden = false;
   analyzeBtn.disabled = false;
+  analyzeBtn.innerHTML = 'Analyze sound <span>↗</span>';
   results.hidden = true;
   setStatus('AUDIO LOADED');
   setMessage(duration ? `Recording captured (${duration.toFixed(1)} seconds). Ready to analyze.` : 'Audio loaded. Select “Analyze sound” to continue.');
@@ -117,28 +118,129 @@ clearAudio.addEventListener('click', () => {
   audioPlayer.hidden = true;
   audioPreview.hidden = true;
   analyzeBtn.disabled = true;
+  analyzeBtn.innerHTML = 'Analyze sound <span>↗</span>';
   results.hidden = true;
   setStatus('READY');
   setMessage('Audio removed. Record or upload a new clip.');
 });
+
+// Encode an AudioBuffer as a 16-bit PCM WAV blob.
+function encodeWav(audioBuffer) {
+  const channels = audioBuffer.numberOfChannels;
+  const sampleRate = audioBuffer.sampleRate;
+  const length = audioBuffer.length;
+  const bytesPerSample = 2;
+  const blockAlign = channels * bytesPerSample;
+  const dataSize = length * blockAlign;
+  const buffer = new ArrayBuffer(44 + dataSize);
+  const view = new DataView(buffer);
+
+  function writeString(offset, text) {
+    for (let i = 0; i < text.length; i++) view.setUint8(offset + i, text.charCodeAt(i));
+  }
+
+  writeString(0, 'RIFF');
+  view.setUint32(4, 36 + dataSize, true);
+  writeString(8, 'WAVE');
+  writeString(12, 'fmt ');
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true); // PCM
+  view.setUint16(22, channels, true);
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate * blockAlign, true);
+  view.setUint16(32, blockAlign, true);
+  view.setUint16(34, 16, true);
+  writeString(36, 'data');
+  view.setUint32(40, dataSize, true);
+
+  let offset = 44;
+  for (let i = 0; i < length; i++) {
+    for (let channel = 0; channel < channels; channel++) {
+      const sample = Math.max(-1, Math.min(1, audioBuffer.getChannelData(channel)[i]));
+      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
+      offset += 2;
+    }
+  }
+  return new Blob([buffer], { type: 'audio/wav' });
+}
+
+// The backend accepts WAV only, so convert browser recordings (WebM/M4A) first.
+async function toWavFile(file) {
+  const header = new Uint8Array(await file.slice(0, 12).arrayBuffer());
+  const isWav = header.length === 12 &&
+    header[0] === 0x52 && header[1] === 0x49 && header[2] === 0x46 && header[3] === 0x46 &&
+    header[8] === 0x57 && header[9] === 0x41 && header[10] === 0x56 && header[11] === 0x45;
+
+  if (isWav) {
+    return file.name.toLowerCase().endsWith('.wav')
+      ? file
+      : new File([file], file.name.replace(/\.[^.]+$/, '') + '.wav', { type: 'audio/wav' });
+  }
+
+  const AudioContextClass = window.AudioContext || window.webkitAudioContext;
+  if (!AudioContextClass) {
+    throw new Error('This browser cannot convert the recording to WAV. Please upload a WAV file instead.');
+  }
+
+  const context = new AudioContextClass();
+  try {
+    const audioBuffer = await context.decodeAudioData(await file.arrayBuffer());
+    const blob = encodeWav(audioBuffer);
+    return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.wav', { type: 'audio/wav' });
+  } finally {
+    await context.close();
+  }
+}
+
+function formatDbfs(rms) {
+  if (!Number.isFinite(rms) || rms <= 0) return '—';
+  return `${(20 * Math.log10(rms)).toFixed(1)} dBFS`;
+}
+
+function renderAnalysis(data) {
+  const features = data.features;
+  document.getElementById('durationValue').textContent = `${features.duration_seconds.toFixed(2)} sec`;
+  document.getElementById('sampleRateValue').textContent = `${Math.round(features.sample_rate).toLocaleString()} Hz`;
+  document.getElementById('sizeValue').textContent = humanSize(data.size_bytes);
+  document.getElementById('rmsValue').textContent = formatDbfs(features.rms_mean);
+  document.getElementById('centroidValue').textContent = `${Math.round(features.spectral_centroid_mean).toLocaleString()} Hz`;
+  document.getElementById('zcrValue').textContent = `${(features.zero_crossing_rate_mean * 100).toFixed(1)}%`;
+
+  const featureCount = Object.keys(features).length;
+  document.getElementById('healthVerdict').textContent = 'Acoustic profile captured';
+  document.getElementById('healthText').textContent = `The backend extracted ${featureCount} measurements from this clip — RMS, spectral shape, zero-crossing rate and 13 MFCCs. A trained fault model is not connected yet, so this is a measurement, not a diagnosis.`;
+  results.hidden = false;
+  results.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
 
 analyzeBtn.addEventListener('click', async () => {
   if (!selectedAudio) return;
   analyzeBtn.disabled = true;
   analyzeBtn.textContent = 'Analyzing…';
   setStatus('ANALYZING');
-  setMessage('Running a local demo check. No audio is sent to a server.');
-  // Lightweight client-side demonstration only. It is not a trained diagnostic model.
-  await new Promise(resolve => setTimeout(resolve, 800));
-  const duration = Number.isFinite(audioPlayer.duration) ? audioPlayer.duration : null;
-  document.getElementById('durationValue').textContent = duration ? `${duration.toFixed(1)} sec` : 'Unavailable';
-  document.getElementById('sizeValue').textContent = humanSize(selectedAudio.size);
-  document.getElementById('healthVerdict').textContent = 'Manual review recommended';
-  document.getElementById('healthText').textContent = 'The clip was loaded successfully. This prototype does not classify faults; compare the sound with a known healthy baseline and inspect the machine if it sounds unusual.';
-  results.hidden = false;
-  setStatus('DEMO COMPLETE');
-  setMessage('Demo check complete. This is not a machine-health diagnosis.');
-  analyzeBtn.disabled = false;
-  analyzeBtn.innerHTML = 'Analyze again <span>↗</span>';
-  results.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+  setMessage('Uploading audio to the Stethos backend for analysis…');
+
+  try {
+    const wavFile = await toWavFile(selectedAudio);
+    const formData = new FormData();
+    formData.append('file', wavFile);
+
+    const response = await fetch('/api/analyze', { method: 'POST', body: formData });
+    let payload = null;
+    try { payload = await response.json(); } catch { /* non-JSON error page */ }
+
+    if (!response.ok) {
+      throw new Error(payload?.detail || `Analysis failed (HTTP ${response.status}).`);
+    }
+
+    renderAnalysis(payload);
+    setStatus('ANALYSIS COMPLETE');
+    setMessage('Backend analysis complete. Measurements are real; fault classification is not connected yet.');
+  } catch (error) {
+    setStatus('ANALYSIS FAILED');
+    setMessage(error.message || 'Could not analyze this audio. Please try again.', true);
+  } finally {
+    analyzeBtn.disabled = false;
+    analyzeBtn.innerHTML = 'Analyze again <span>↗</span>';
+  }
 });

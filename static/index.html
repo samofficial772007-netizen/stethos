@@ -8,13 +8,13 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@500;600;700;800&family=DM+Mono:wght@400;500&family=Inter:wght@400;500;600;700;800&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css" />
+  <link rel="stylesheet" href="/static/style.css" />
 </head>
 <body>
   <div class="scanlines" aria-hidden="true"></div>
   <header class="topbar shell">
     <a class="brand" href="#top" aria-label="Stethos home"><span class="brand-mark">▮▮▮</span><span>Stethos<span class="period">.</span></span></a>
-    <div class="top-meta"><span>INDUSTRIAL ACOUSTIC DIAGNOSTICS</span><span class="version">PROTOTYPE V0.1</span></div>
+    <div class="top-meta"><span>INDUSTRIAL ACOUSTIC DIAGNOSTICS</span><span class="version">PROTOTYPE V0.2</span></div>
   </header>
 
   <main id="top" class="shell">
@@ -61,21 +61,35 @@
     </section>
 
     <section id="results" class="results panel" hidden>
-      <div class="capture-heading"><div class="section-title"><span class="number">2</span><span>DEMO ANALYSIS</span></div><span class="demo-tag">HEURISTIC PROTOTYPE</span></div>
-      <div class="result-grid"><div class="health-card"><span class="result-label">SOUND CHECK</span><strong id="healthVerdict">Review recommended</strong><p id="healthText">This demo does not diagnose machinery. Use the result as a prompt for inspection.</p></div><div class="metrics"><div><span>CLIP LENGTH</span><strong id="durationValue">—</strong></div><div><span>FILE SIZE</span><strong id="sizeValue">—</strong></div><div><span>NEXT ACTION</span><strong>Inspect / compare</strong></div></div></div>
-      <p class="disclaimer">Prototype only: this page does not run a trained fault-detection model. Connect the upload to your FastAPI backend for real signal processing and model inference.</p>
+      <div class="capture-heading"><div class="section-title"><span class="number">2</span><span>SIGNAL ANALYSIS</span></div><span class="demo-tag">BACKEND FEATURES</span></div>
+      <div class="result-grid">
+        <div class="health-card">
+          <span class="result-label">SIGNAL SUMMARY</span>
+          <strong id="healthVerdict">Acoustic profile captured</strong>
+          <p id="healthText">The backend extracted acoustic measurements from this clip. A trained fault model is not connected yet.</p>
+        </div>
+        <div class="metrics">
+          <div><span>DURATION</span><strong id="durationValue">—</strong></div>
+          <div><span>SAMPLE RATE</span><strong id="sampleRateValue">—</strong></div>
+          <div><span>FILE SIZE</span><strong id="sizeValue">—</strong></div>
+          <div><span>RMS LEVEL</span><strong id="rmsValue">—</strong></div>
+          <div><span>SPECTRAL CENTROID</span><strong id="centroidValue">—</strong></div>
+          <div><span>ZERO-CROSSING RATE</span><strong id="zcrValue">—</strong></div>
+        </div>
+      </div>
+      <p class="disclaimer">Prototype only: these measurements come from the FastAPI backend (librosa). No trained fault-detection model is connected yet, so nothing here diagnoses machinery.</p>
     </section>
 
     <section class="roadmap">
       <p class="eyebrow">WHERE THIS PROTOTYPE IS GOING</p>
       <div class="roadmap-grid">
-        <article class="road-card"><span class="road-number">1</span><span class="road-status">NOW</span><h3>One-shot check</h3><p>Record a short clip, get a health / faulty verdict with simple sound measurements vs a demo baseline.</p></article>
+        <article class="road-card"><span class="road-number">1</span><span class="road-status">NOW</span><h3>One-shot check</h3><p>Record a short clip and get real acoustic measurements from the backend — duration, levels, spectral shape and MFCCs.</p></article>
         <article class="road-card"><span class="road-number">2</span><span class="road-status">NEXT</span><h3>Trained baseline</h3><p>Learn each machine’s unique “normal” sound from real recordings (autoencoder on spectrograms) instead of a fixed baseline.</p></article>
         <article class="road-card"><span class="road-number">3</span><span class="road-status">LATER</span><h3>24/7 listening</h3><p>A sensor streams audio continuously per machine, with live dashboards and instant alerts when the sound drifts.</p></article>
       </div>
     </section>
-    <footer><span>Stethos · Hackathon prototype</span><span>ANALYSIS IS HEURISTIC DEMO LOGIC, NOT A CERTIFIED DIAGNOSIS</span></footer>
+    <footer><span>Stethos · Hackathon prototype</span><span>REAL ACOUSTIC MEASUREMENTS · NO TRAINED FAULT MODEL · NOT A CERTIFIED DIAGNOSIS</span></footer>
   </main>
-  <script src="script.js"></script>
+  <script src="/static/script.js"></script>
 </body>
 </html>

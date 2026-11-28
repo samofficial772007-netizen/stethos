@@ -1,142 +1,84 @@
-# \# Stethos — Machine Acoustic Anomaly Detection
+# Stethos — Machine Acoustic Anomaly Detection
 
-# 
+Stethos is a software project in development that aims to identify unusual patterns in machine sounds using audio processing and machine learning.
 
-# Stethos is a software project in development that aims to identify unusual patterns in machine sounds using audio processing and machine learning.
+## Current Progress
 
-# 
+- HTML, CSS and JavaScript frontend
+- FastAPI backend
+- Health-check endpoint
+- WAV upload endpoint with real acoustic feature extraction
+- Measurements displayed in the frontend
+- Interactive API documentation
 
-# \## Current Progress
+## Technology Stack
 
-# 
+- **Frontend:** HTML, CSS, JavaScript
+- **Backend:** Python, FastAPI
+- **Audio processing:** Librosa, NumPy
+- **Machine learning:** Scikit-learn Isolation Forest (planned)
+- **Database:** SQLite (planned)
 
-# \- HTML, CSS and JavaScript frontend
+## API Endpoints
 
-# \- FastAPI backend
+| Method | Path           | Description                                              |
+| ------ | -------------- | -------------------------------------------------------- |
+| GET    | `/`            | Frontend                                                 |
+| GET    | `/api/health`  | Health check                                             |
+| POST   | `/api/analyze` | Upload a WAV file and extract acoustic features          |
 
-# \- Health-check endpoint
+`/api/analyze` returns duration, sample rate, RMS, spectral centroid/bandwidth/rolloff, zero-crossing rate and 13 MFCC means.
 
-# \- WAV audio-upload testing endpoint
+## Run Locally
 
-# \- Interactive API documentation
+1. Clone the repository:
 
-# 
+   ```bash
+   git clone https://github.com/samofficial772007-netizen/stethos.git
+   cd stethos
+   ```
 
-# \## Technology Stack
+2. Create and activate a Python virtual environment.
 
-# 
+   On Windows:
 
-# \- \*\*Frontend:\*\* HTML, CSS, JavaScript
+   ```powershell
+   python -m venv .venv
+   .\.venv\Scripts\Activate.ps1
+   ```
 
-# \- \*\*Backend:\*\* Python, FastAPI
+3. Install the project dependencies:
 
-# \- \*\*Audio processing:\*\* Librosa, NumPy (planned for feature extraction)
+   ```bash
+   pip install -r requirements.txt
+   ```
 
-# \- \*\*Machine learning:\*\* Scikit-learn Isolation Forest (planned)
+4. Start the backend:
 
-# \- \*\*Database:\*\* SQLite (planned)
+   ```bash
+   python -m uvicorn app.main:app --reload
+   ```
 
-# 
+5. Open the application:
 
-# \## Run Locally
+   - Frontend: http://127.0.0.1:8000
+   - Health check: http://127.0.0.1:8000/api/health
+   - API documentation: http://127.0.0.1:8000/docs
 
-# 
+Microphone recordings are converted to WAV in the browser before upload, so the backend only needs to handle WAV files.
 
-# 1\. Clone the repository:
+## Roadmap
 
-# 
+- [x] Verify WAV audio uploads
+- [x] Extract acoustic features from recordings
+- [ ] Build and evaluate an anomaly-detection model
+- [ ] Connect model predictions to the frontend
+- [ ] Store analysis history
 
-# &#x20;  ```bash
+## Project Status
 
-# &#x20;  git clone https://github.com/samofficial772007-netizen/stethos.git
+**Working prototype.** The backend extracts real acoustic measurements from uploaded audio. No trained fault-detection model is connected yet, so the app does not diagnose machine faults.
 
-# &#x20;  cd stethos
+## Disclaimer
 
-# &#x20;  ```
-
-# 
-
-# 2\. Create and activate a Python virtual environment.
-
-# 
-
-# &#x20;  On Windows:
-
-# 
-
-# &#x20;  ```powershell
-
-# &#x20;  python -m venv .venv
-
-# &#x20;  .\\.venv\\Scripts\\Activate.ps1
-
-# &#x20;  ```
-
-# 
-
-# 3\. Install the project dependencies:
-
-# 
-
-# &#x20;  ```bash
-
-# &#x20;  pip install -r requirements.txt
-
-# &#x20;  ```
-
-# 
-
-# 4\. Start the backend:
-
-# 
-
-# &#x20;  ```bash
-
-# &#x20;  python -m uvicorn app.main:app --reload
-
-# &#x20;  ```
-
-# 
-
-# 5\. Open the application:
-
-# 
-
-# &#x20;  - Frontend: http://127.0.0.1:8000
-
-# &#x20;  - Health check: http://127.0.0.1:8000/api/health
-
-# &#x20;  - API documentation: http://127.0.0.1:8000/docs
-
-# 
-
-# \## Roadmap
-
-# 
-
-# \- \[ ] Verify WAV audio uploads
-
-# \- \[ ] Extract acoustic features from recordings
-
-# \- \[ ] Build and evaluate an anomaly-detection model
-
-# \- \[ ] Connect model predictions to the frontend
-
-# \- \[ ] Store analysis history
-
-# 
-
-# \## Project Status
-
-# 
-
-# \*\*Early prototype.\*\* The frontend and backend are running. Real machine-anomaly detection is still under development; the current upload endpoint does not diagnose machine faults.
-
-# 
-
-# \## Disclaimer
-
-# 
-
-# Stethos is a development project and is not currently a validated industrial safety or predictive-maintenance system.
-
+Stethos is a development project and is not currently a validated industrial safety or predictive-maintenance system.
