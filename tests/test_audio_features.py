@@ -52,6 +52,7 @@ class AudioFeatureTests(unittest.TestCase):
 
     def test_feature_vector_contract(self) -> None:
         vector = extract_feature_vector(load_audio(FIXTURE))
+        self.assertEqual(len(FEATURE_NAMES), 110)
         self.assertEqual(vector.shape, (len(FEATURE_NAMES),))
         self.assertEqual(vector.dtype, np.float32)
         self.assertTrue(np.all(np.isfinite(vector)))

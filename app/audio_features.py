@@ -30,6 +30,7 @@ N_MFCC = 13
 MEL_FRAMES = 1 + CLIP_SAMPLES // HOP_LENGTH  # 157 frames for a 5-second clip
 
 # Fixed feature order. This list is serialized with the model artifact.
+# Existing names must keep their order; new features are appended at the end.
 FEATURE_NAMES: list[str] = [
     "rms_mean",
     "rms_std",
@@ -46,9 +47,16 @@ FEATURE_NAMES: list[str] = [
 ]
 FEATURE_NAMES += [f"mfcc_{index}_mean" for index in range(1, N_MFCC + 1)]
 FEATURE_NAMES += [f"mfcc_{index}_std" for index in range(1, N_MFCC + 1)]
-FEATURE_NAMES += [
-    f"mfcc_delta_{index}_mean" for index in range(1, N_MFCC + 1)
-]
+FEATURE_NAMES += [f"mfcc_delta_{index}_mean" for index in range(1, N_MFCC + 1)]
+
+# v2 additions: richer temporal/spectral statistics for better anomaly separation.
+FEATURE_NAMES += ["rms_p10", "rms_p90", "crest_factor"]
+FEATURE_NAMES += [f"mfcc_delta_{index}_std" for index in range(1, N_MFCC + 1)]
+FEATURE_NAMES += [f"mfcc_delta2_{index}_mean" for index in range(1, N_MFCC + 1)]
+FEATURE_NAMES += [f"spectral_contrast_{index}_mean" for index in range(1, 8)]
+FEATURE_NAMES += [f"spectral_contrast_{index}_std" for index in range(1, 8)]
+FEATURE_NAMES += [f"mel_band_{index}_mean" for index in range(1, 9)]
+FEATURE_NAMES += [f"mel_band_{index}_std" for index in range(1, 9)]
 
 
 def load_audio(file_path: str | Path) -> np.ndarray:
@@ -153,10 +161,17 @@ def _compute_feature_arrays(audio: np.ndarray) -> dict[str, np.ndarray]:
     mel = librosa.feature.melspectrogram(
         S=power, sr=SAMPLE_RATE, n_mels=N_MELS
     )
-    mfcc = librosa.feature.mfcc(
-        S=librosa.power_to_db(mel), n_mfcc=N_MFCC
-    )
+    mel_db = librosa.power_to_db(mel)
+    mfcc = librosa.feature.mfcc(S=mel_db, n_mfcc=N_MFCC)
     mfcc_delta = librosa.feature.delta(mfcc)
+    mfcc_delta2 = librosa.feature.delta(mfcc, order=2)
+    contrast = librosa.feature.spectral_contrast(S=magnitude, sr=SAMPLE_RATE)
+
+    mel_band_edges = np.linspace(0, N_MELS, 9, dtype=int)
+    mel_bands = np.stack([
+        np.mean(mel_db[start:end], axis=0)
+        for start, end in zip(mel_band_edges[:-1], mel_band_edges[1:])
+    ])
 
     return {
         "rms": rms,
@@ -167,6 +182,9 @@ def _compute_feature_arrays(audio: np.ndarray) -> dict[str, np.ndarray]:
         "spectral_flatness": flatness,
         "mfcc": mfcc,
         "mfcc_delta": mfcc_delta,
+        "mfcc_delta2": mfcc_delta2,
+        "contrast": contrast,
+        "mel_bands": mel_bands,
     }
 
 
@@ -191,6 +209,21 @@ def extract_feature_vector(audio: np.ndarray) -> np.ndarray:
     values.extend(float(np.mean(row)) for row in arrays["mfcc"])
     values.extend(float(np.std(row)) for row in arrays["mfcc"])
     values.extend(float(np.mean(row)) for row in arrays["mfcc_delta"])
+
+    # v2 additions (appended to preserve existing feature order).
+    rms = arrays["rms"]
+    values.append(float(np.percentile(rms, 10)))
+    values.append(float(np.percentile(rms, 90)))
+    peak = float(np.max(np.abs(clip)))
+    rms_total = float(np.sqrt(np.mean(np.square(clip))) + 1e-12)
+    values.append(peak / rms_total)
+
+    values.extend(float(np.std(row)) for row in arrays["mfcc_delta"])
+    values.extend(float(np.mean(row)) for row in arrays["mfcc_delta2"])
+    values.extend(float(np.mean(row)) for row in arrays["contrast"])
+    values.extend(float(np.std(row)) for row in arrays["contrast"])
+    values.extend(float(np.mean(row)) for row in arrays["mel_bands"])
+    values.extend(float(np.std(row)) for row in arrays["mel_bands"])
 
     vector = np.asarray(values, dtype=np.float32)
 

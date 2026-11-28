@@ -41,16 +41,16 @@ FastAPI (app/main.py)
 - Sample rate: **16,000 Hz** mono
 - Clip length: **5 seconds** (`CLIP_SAMPLES = 80,000`), padded/cropped
 - Frame: `n_fft=2048`, `hop_length=512`
-- Feature vector: **51 float32 features** in fixed `FEATURE_NAMES` order
+- Feature vector: **110 float32 features** in fixed `FEATURE_NAMES` order
 - Future model input: log-mel spectrogram shape **(64, 157)**
 
 Train and serve must both use the same path: `load_audio -> fix_length/split_windows -> extract_feature_vector`.
 
 ## Model
 
-Baseline: scikit-learn `IsolationForest` trained on normal fan clips, with `StandardScaler` in the saved pipeline.
+Baseline: `PCAReconstructionModel` (`StandardScaler` + PCA, reconstruction error) trained on normal fan clips.
 
-- Decision score: higher = more normal, lower = more anomalous (`sklearn decision_function`).
+- Decision score: higher = more normal, lower = more anomalous (negative reconstruction error).
 - Threshold: 1st percentile of normal training window scores.
 - Health score: linear map from calibration low (0) to high (100), clipped.
 - Status:
@@ -60,15 +60,9 @@ Baseline: scikit-learn `IsolationForest` trained on normal fan clips, with `Stan
 
 Saved artifact includes model, feature names, threshold, calibration, training/eval metadata. `models/` is gitignored; reproduce via training script.
 
-## Important current limitation
+## Current limitation
 
-The current full fan baseline evaluated poorly on held-out fan test data:
-
-- ROC-AUC: ~0.528
-- Recall: ~0.013
-- Confusion: [[300,0],[296,4]]
-
-This means the pipeline works, but **the current model does not reliably detect anomalies**. The UI/API should present results as experimental and not diagnostic.
+The model was improved by expanding features (51 -> 110) and switching to PCA reconstruction, but it is still **experimental**. Quick comparison on fan data showed PCA reconstruction had the best AUC among tested lightweight baselines; full-run metrics should be checked in `models/fan_isolation_forest.metrics.json` after training completes. Do not present it as a validated fault detector.
 
 ## Setup (Windows PowerShell)
 

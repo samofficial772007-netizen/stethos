@@ -72,10 +72,10 @@ models/     Local model artifacts (gitignored)
 
 ## Model notes
 
-- Model: `IsolationForest` + `StandardScaler` on 51 summary features.
-- Trained on normal clips only; anomalies are "unlike normal", not fault-type labels.
+- Baseline: `PCAReconstruction` on 110 acoustic features (summary + delta/std + contrast + mel-band stats), trained on normal clips only.
+- Anomalies are "unlike normal", not fault-type labels.
 - Health score is relative to normal training calibration.
-- Current fan evaluation is weak; investigate features, scaling, thresholding, and alternative lightweight baselines before relying on it.
+- Current baseline is improved over the earlier Isolation Forest, but still **experimental**; validate on more machines/conditions before relying on it.
 
 ## Data/license
 

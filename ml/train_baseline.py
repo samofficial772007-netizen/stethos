@@ -1,7 +1,7 @@
-r"""Train and evaluate the Stethos Isolation Forest baseline.
+r"""Train and evaluate the Stethos anomaly-detection baseline.
 
 The model is trained on normal sounds only. It learns what "normal" looks like
-and flags clips that are easy to isolate from that distribution.
+and flags clips whose feature distribution deviates from that baseline.
 
 Example (quick validation on 300 files):
 
@@ -27,6 +27,7 @@ from pathlib import Path
 import joblib
 import numpy as np
 import sklearn
+from sklearn.decomposition import PCA
 from sklearn.ensemble import IsolationForest
 from sklearn.metrics import (
     accuracy_score,
@@ -36,8 +37,10 @@ from sklearn.metrics import (
     recall_score,
     roc_auc_score,
 )
+from sklearn.neighbors import LocalOutlierFactor
 from sklearn.pipeline import Pipeline
 from sklearn.preprocessing import StandardScaler
+from sklearn.svm import OneClassSVM
 
 # Allow `python ml/train_baseline.py` from the repository root.
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
@@ -49,11 +52,12 @@ from app.audio_features import (  # noqa: E402
     load_audio,
     split_windows,
 )
+from app.baselines import PCAReconstructionModel  # noqa: E402
 
 
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(
-        description="Train an Isolation Forest on normal machine sounds."
+        description="Train a normal-only anomaly baseline on machine sounds."
     )
     parser.add_argument(
         "--data-dir",
@@ -66,6 +70,12 @@ def parse_args() -> argparse.Namespace:
         "--output",
         type=Path,
         default=Path("models/fan_isolation_forest.joblib"),
+    )
+    parser.add_argument(
+        "--model-type",
+        choices=["pca_reconstruction", "isolation_forest", "lof", "one_class_svm"],
+        default="pca_reconstruction",
+        help="Baseline model. pca_reconstruction is the current best on fan quick tests.",
     )
     parser.add_argument(
         "--max-train-files",
@@ -129,6 +139,33 @@ def extract_windows(path: Path) -> np.ndarray:
     return np.stack([extract_feature_vector(window) for window in windows])
 
 
+def build_model(args: argparse.Namespace):
+    if args.model_type == "pca_reconstruction":
+        return PCAReconstructionModel(n_components=0.95, seed=args.seed), "PCAReconstruction"
+    if args.model_type == "isolation_forest":
+        forest = IsolationForest(
+            n_estimators=args.n_estimators,
+            max_samples="auto",
+            contamination="auto",
+            random_state=args.seed,
+            n_jobs=-1,
+        )
+        if args.no_scaler:
+            return forest, "IsolationForest"
+        return Pipeline([("scaler", StandardScaler()), ("model", forest)]), "IsolationForest+Scaler"
+    if args.model_type == "lof":
+        return Pipeline([
+            ("scaler", StandardScaler()),
+            ("model", LocalOutlierFactor(n_neighbors=35, novelty=True)),
+        ]), "LOF+Scaler"
+    if args.model_type == "one_class_svm":
+        return Pipeline([
+            ("scaler", StandardScaler()),
+            ("model", OneClassSVM(kernel="rbf", nu=0.05, gamma="scale")),
+        ]), "OneClassSVM+Scaler"
+    raise ValueError(f"Unsupported model type: {args.model_type}")
+
+
 def format_duration(seconds: float) -> str:
     minutes, remaining = divmod(int(seconds), 60)
     return f"{minutes}m {remaining:02d}s"
@@ -186,22 +223,7 @@ def main() -> int:
     print()
     print(f"training matrix: {x_train.shape[0]} windows x {x_train.shape[1]} features")
 
-    forest = IsolationForest(
-        n_estimators=args.n_estimators,
-        max_samples="auto",
-        contamination="auto",
-        random_state=args.seed,
-        n_jobs=-1,
-    )
-    if args.no_scaler:
-        model = forest
-    else:
-        model = Pipeline(
-            [
-                ("scaler", StandardScaler()),
-                ("model", forest),
-            ]
-        )
+    model, model_type = build_model(args)
     model.fit(x_train)
 
     train_scores = model.decision_function(x_train)
@@ -313,7 +335,7 @@ def main() -> int:
     # ------------------------------------------------------------------- save
     artifact = {
         "model": model,
-        "model_type": "IsolationForest",
+        "model_type": model_type,
         "machine_type": args.machine,
         "feature_names": FEATURE_NAMES,
         "schema": get_feature_schema(),
@@ -330,6 +352,7 @@ def main() -> int:
             "threshold_percentile": args.threshold_percentile,
             "n_estimators": args.n_estimators,
             "scaled": not args.no_scaler,
+            "model_type": args.model_type,
             "seed": args.seed,
         },
         "evaluation": metrics,

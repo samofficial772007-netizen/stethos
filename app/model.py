@@ -15,6 +15,7 @@ import joblib
 import numpy as np
 
 from app.audio_features import FEATURE_NAMES
+from app.baselines import PCAReconstructionModel  # noqa: F401 - needed for joblib unpickle
 
 logger = logging.getLogger(__name__)
 
@@ -47,6 +48,8 @@ class AnomalyModel:
         model_type = str(artifact.get("model_type", "IsolationForest"))
         if model_type == "IsolationForest" and hasattr(self.model, "named_steps"):
             model_type = "IsolationForest+Scaler"
+        if self.model.__class__.__name__ == "PCAReconstructionModel":
+            model_type = "PCAReconstruction"
         self.model_type = model_type
         self.machine_type = str(artifact.get("machine_type", "unknown"))
         self.created_at = artifact.get("created_at")
