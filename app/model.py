@@ -30,6 +30,11 @@ def get_model_path() -> Path:
     return Path(os.environ.get("STETHOS_MODEL_PATH", DEFAULT_MODEL_PATH))
 
 
+def get_model_dir() -> Path:
+    """Directory containing one artifact per machine type."""
+    return Path(os.environ.get("STETHOS_MODEL_DIR", DEFAULT_MODEL_PATH.parent))
+
+
 class AnomalyModel:
     """Thin wrapper around the sklearn Isolation Forest artifact."""
 
@@ -139,3 +144,42 @@ def load_model(path: Path | None = None) -> AnomalyModel | None:
         model_path,
     )
     return model
+
+
+def load_models() -> dict[str, AnomalyModel]:
+    """Load every usable model artifact, keyed by machine type.
+
+    An explicit STETHOS_MODEL_PATH takes priority and yields a single entry.
+    Otherwise the models directory is scanned for *.joblib artifacts.
+    """
+    explicit_path = os.environ.get("STETHOS_MODEL_PATH")
+    if explicit_path:
+        model = load_model(Path(explicit_path))
+        return {model.machine_type: model} if model is not None else {}
+
+    models: dict[str, AnomalyModel] = {}
+    model_dir = get_model_dir()
+
+    if not model_dir.is_dir():
+        logger.warning("Model directory does not exist: %s", model_dir)
+        return models
+
+    for path in sorted(model_dir.glob("*.joblib")):
+        try:
+            model = load_model(path)
+        except Exception:
+            logger.exception("Skipping unreadable model artifact: %s", path)
+            continue
+        if model is None:
+            continue
+        # Prefer the primary artifact name for a machine over smoke/experiment files.
+        existing = models.get(model.machine_type)
+        if existing is None:
+            models[model.machine_type] = model
+            continue
+        new_is_experiment = "smoke" in path.name or "quick" in path.name
+        if not new_is_experiment:
+            models[model.machine_type] = model
+
+    logger.info("Loaded models for machines: %s", sorted(models))
+    return models

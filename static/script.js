@@ -11,6 +11,7 @@ const audioMeta = document.getElementById('audioMeta');
 const audioPlayer = document.getElementById('audioPlayer');
 const clearAudio = document.getElementById('clearAudio');
 const results = document.getElementById('results');
+const machineSelect = document.getElementById('machineSelect');
 let selectedAudio = null;
 let mediaRecorder = null;
 let recordedChunks = [];
@@ -352,6 +353,9 @@ analyzeBtn.addEventListener('click', async () => {
     const wavFile = await toWavFile(selectedAudio);
     const formData = new FormData();
     formData.append('file', wavFile);
+    if (machineSelect && machineSelect.value) {
+      formData.append('machine', machineSelect.value);
+    }
 
     const response = await fetch('/api/analyze', { method: 'POST', body: formData });
     let payload = null;
@@ -377,3 +381,23 @@ analyzeBtn.addEventListener('click', async () => {
 
 loadHistory();
 loadAlerts();
+
+async function loadMachines() {
+  if (!machineSelect) return;
+  try {
+    const response = await fetch('/api/health');
+    if (!response.ok) return;
+    const data = await response.json();
+    const machines = data.machines || [];
+    if (!machines.length) return;
+
+    machineSelect.innerHTML = machines
+      .map(machine => `<option value="${escapeHtml(machine)}">${escapeHtml(machine)}</option>`)
+      .join('');
+    if (machines.includes('fan')) machineSelect.value = 'fan';
+  } catch {
+    /* Keep the default option if health is unavailable. */
+  }
+}
+
+loadMachines();

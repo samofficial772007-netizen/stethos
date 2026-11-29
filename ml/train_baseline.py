@@ -78,6 +78,18 @@ def parse_args() -> argparse.Namespace:
         help="Baseline model. pca_reconstruction is the current best on fan quick tests.",
     )
     parser.add_argument(
+        "--scaler",
+        choices=["standard", "robust"],
+        default="robust",
+        help="Feature scaler for the PCA baseline (robust tested slightly better).",
+    )
+    parser.add_argument(
+        "--pca-components",
+        type=float,
+        default=0.95,
+        help="PCA variance ratio (0-1) or component count when >= 1.",
+    )
+    parser.add_argument(
         "--max-train-files",
         type=int,
         default=None,
@@ -141,7 +153,14 @@ def extract_windows(path: Path) -> np.ndarray:
 
 def build_model(args: argparse.Namespace):
     if args.model_type == "pca_reconstruction":
-        return PCAReconstructionModel(n_components=0.95, seed=args.seed), "PCAReconstruction"
+        n_components = args.pca_components
+        if n_components >= 1:
+            n_components = int(n_components)
+        return PCAReconstructionModel(
+            n_components=n_components,
+            seed=args.seed,
+            scaler=args.scaler,
+        ), "PCAReconstruction"
     if args.model_type == "isolation_forest":
         forest = IsolationForest(
             n_estimators=args.n_estimators,
@@ -353,6 +372,8 @@ def main() -> int:
             "n_estimators": args.n_estimators,
             "scaled": not args.no_scaler,
             "model_type": args.model_type,
+            "scaler": args.scaler,
+            "pca_components": args.pca_components,
             "seed": args.seed,
         },
         "evaluation": metrics,

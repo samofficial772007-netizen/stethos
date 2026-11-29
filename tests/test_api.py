@@ -124,6 +124,27 @@ class ApiTests(unittest.TestCase):
             response = client.post("/api/alerts/9999/acknowledge")
         self.assertEqual(response.status_code, 404)
 
+    def test_unknown_machine_rejected(self):
+        write_model(self.model_path, score=0.05)
+        with self.client() as client:
+            with FIXTURE.open("rb") as handle:
+                response = client.post(
+                    "/api/analyze",
+                    files={"file": ("sample_motor.wav", handle, "audio/wav")},
+                    data={"machine": "helicopter"},
+                )
+        self.assertEqual(response.status_code, 400)
+        self.assertIn("helicopter", response.json()["detail"])
+
+    def test_health_lists_loaded_machines(self):
+        write_model(self.model_path, score=0.05)
+        with self.client() as client:
+            response = client.get("/api/health")
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertTrue(body["model_loaded"])
+        self.assertIn("fan", body["machines"])
+
 
 if __name__ == "__main__":
     unittest.main()

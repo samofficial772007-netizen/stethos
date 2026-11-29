@@ -73,9 +73,11 @@ models/     Local model artifacts (gitignored)
 ## Model notes
 
 - Baseline: `PCAReconstruction` on 110 acoustic features (summary + delta/std + contrast + mel-band stats), trained on normal clips only.
+- Default scaler: `RobustScaler` (quick tests showed a small improvement over standard scaling).
+- One model per machine type: the app loads every `models/*.joblib` artifact and lets you pick `fan`, `bearing`, or `gearbox` in the UI/API.
 - Anomalies are "unlike normal", not fault-type labels.
 - Health score is relative to normal training calibration.
-- Current baseline is improved over the earlier Isolation Forest, but still **experimental**; validate on more machines/conditions before relying on it.
+- Current baselines are **experimental**; fan is the strongest so far, bearing/gearbox remain weak. Validate before relying on any result.
 
 ## Data/license
 

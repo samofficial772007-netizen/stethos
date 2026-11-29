@@ -48,7 +48,7 @@ Train and serve must both use the same path: `load_audio -> fix_length/split_win
 
 ## Model
 
-Baseline: `PCAReconstructionModel` (`StandardScaler` + PCA, reconstruction error) trained on normal fan clips.
+Baseline: `PCAReconstructionModel` (`RobustScaler` + PCA, reconstruction error) trained on normal machine clips. One artifact per machine type.
 
 - Decision score: higher = more normal, lower = more anomalous (negative reconstruction error).
 - Threshold: 1st percentile of normal training window scores.
@@ -60,9 +60,11 @@ Baseline: `PCAReconstructionModel` (`StandardScaler` + PCA, reconstruction error
 
 Saved artifact includes model, feature names, threshold, calibration, training/eval metadata. `models/` is gitignored; reproduce via training script.
 
+At startup the app scans `models/*.joblib` and builds a registry keyed by `machine_type`. The API accepts an optional `machine` form field; if omitted it defaults to `fan` when available. `GET /api/health` lists the loaded machines.
+
 ## Current limitation
 
-The model was improved by expanding features (51 -> 110) and switching to PCA reconstruction, but it is still **experimental**. Quick comparison on fan data showed PCA reconstruction had the best AUC among tested lightweight baselines; full-run metrics should be checked in `models/fan_isolation_forest.metrics.json` after training completes. Do not present it as a validated fault detector.
+The model is still **experimental**. Quick comparison showed fan PCA reconstruction around AUC 0.60, bearing around 0.56, and gearbox below 0.50 (near/under random). Do not present any of these as validated fault detectors. Check `models/*.metrics.json` after training for the exact numbers.
 
 ## Setup (Windows PowerShell)
 
@@ -91,6 +93,20 @@ Quick smoke:
 Full fan model:
 ```powershell
 .\.venv\Scripts\python.exe ml\train_baseline.py --data-dir D:\samples\fan --output models\fan_isolation_forest.joblib
+```
+
+Other machines:
+```powershell
+.\.venv\Scripts\python.exe ml\train_baseline.py --data-dir D:\samples\bearing --machine bearing --output models\bearing_pca.joblib
+.\.venv\Scripts\python.exe ml\train_baseline.py --data-dir D:\samples\gearbox --machine gearbox --output models\gearbox_pca.joblib
+```
+
+Optional tuning:
+```powershell
+# use standard scaling instead of robust
+... --scaler standard
+# change PCA variance target or component count
+... --pca-components 0.99
 ```
 
 Outputs:

@@ -3,7 +3,7 @@ import tempfile
 from contextlib import asynccontextmanager
 from pathlib import Path
 
-from fastapi import FastAPI, File, HTTPException, Request, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Request, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.concurrency import run_in_threadpool
@@ -21,7 +21,7 @@ from app.database import (
     list_analyses,
     save_analysis,
 )
-from app.model import load_model
+from app.model import load_models
 
 logger = logging.getLogger(__name__)
 
@@ -32,15 +32,15 @@ MAX_UPLOAD_BYTES = 10 * 1024 * 1024
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    """Prepare the database and load the model once at startup."""
+    """Prepare the database and load all machine models at startup."""
     init_db()
     try:
-        app.state.model = load_model()
+        app.state.models = load_models()
     except Exception:
         logger.exception(
-            "Could not load the anomaly model; running without a health verdict."
+            "Could not load anomaly models; running without health verdicts."
         )
-        app.state.model = None
+        app.state.models = {}
     yield
 
 
@@ -56,12 +56,23 @@ def home():
 
 @app.get("/api/health")
 def health(request: Request):
-    model = getattr(request.app.state, "model", None)
+    models = getattr(request.app.state, "models", {}) or {}
+    machines = sorted(models)
+    default = "fan" if "fan" in models else (machines[0] if machines else None)
     return {
         "status": "ok",
         "project": "Stethos",
-        "model_loaded": model is not None,
-        "machine_type": model.machine_type if model is not None else None,
+        "model_loaded": bool(models),
+        "machine_type": default,
+        "machines": machines,
+        "models": {
+            machine: {
+                "model": model.model_type,
+                "machine_type": model.machine_type,
+                "evaluation": model.evaluation,
+            }
+            for machine, model in sorted(models.items())
+        },
     }
 
 
@@ -102,7 +113,7 @@ def _analyze_upload(audio_bytes: bytes, filename: str, model) -> dict:
             "available": False,
             "status": "unknown",
             "note": (
-                "No trained model is installed yet. "
+                "No trained model is installed for this machine type. "
                 "Only acoustic measurements are available."
             ),
         }
@@ -144,8 +155,12 @@ def _analyze_upload(audio_bytes: bytes, filename: str, model) -> dict:
 
 
 @app.post("/api/analyze")
-async def analyze_audio(request: Request, file: UploadFile = File(...)):
-    """Extract features and run the anomaly model on an uploaded WAV file."""
+async def analyze_audio(
+    request: Request,
+    file: UploadFile = File(...),
+    machine: str | None = Form(default=None),
+):
+    """Extract features and run the anomaly model for a machine type."""
     if not file.filename or not file.filename.lower().endswith(".wav"):
         raise HTTPException(
             status_code=400,
@@ -163,7 +178,19 @@ async def analyze_audio(request: Request, file: UploadFile = File(...)):
             detail="Audio file must be 10 MB or smaller.",
         )
 
-    model = getattr(request.app.state, "model", None)
+    models = getattr(request.app.state, "models", {}) or {}
+    selected_machine = machine or ("fan" if "fan" in models else None)
+
+    if selected_machine is not None and selected_machine not in models:
+        raise HTTPException(
+            status_code=400,
+            detail=(
+                f"No model is installed for '{selected_machine}'. "
+                f"Available: {', '.join(sorted(models)) or 'none'}."
+            ),
+        )
+
+    model = models.get(selected_machine) if selected_machine else None
 
     return await run_in_threadpool(
         _analyze_upload,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import numpy as np
 from sklearn.decomposition import PCA
 from sklearn.neural_network import MLPRegressor
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import RobustScaler, StandardScaler
 
 
 class PCAReconstructionModel:
@@ -15,10 +15,19 @@ class PCAReconstructionModel:
     matching sklearn's convention used by the rest of the pipeline.
     """
 
-    def __init__(self, n_components: float = 0.95, seed: int = 42):
+    def __init__(
+        self,
+        n_components: float | int = 0.95,
+        seed: int = 42,
+        scaler: str = "standard",
+    ):
         self.n_components = n_components
         self.seed = seed
-        self.scaler = StandardScaler()
+        self.scaler_name = scaler
+        if scaler == "robust":
+            self.scaler = RobustScaler()
+        else:
+            self.scaler = StandardScaler()
         self.pca = PCA(n_components=n_components, random_state=seed)
 
     def fit(self, x: np.ndarray):
