@@ -8,8 +8,9 @@ Stethos is a local prototype for machine-sound screening. It extracts acoustic f
 
 - FastAPI backend + static frontend
 - WAV upload and browser recording (converted to WAV client-side)
-- Fixed 51-feature acoustic contract (16 kHz mono, 5 s clips)
-- Isolation Forest baseline training script (`ml/train_baseline.py`)
+- Fixed 110-feature acoustic contract (16 kHz mono, 5 s clips)
+- One baseline model per machine type (`fan`, `bearing`, `gearbox`) with a UI selector
+- PCA-reconstruction baseline training script (`ml/train_baseline.py`)
 - Model inference in `/api/analyze` with health score/status
 - SQLite history and abnormal alerts
 - API docs via FastAPI `/docs`

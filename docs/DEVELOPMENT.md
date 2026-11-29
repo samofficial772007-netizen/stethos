@@ -135,9 +135,28 @@ Get-CimInstance Win32_Process | Where-Object { $_.CommandLine -like '*uvicorn*ap
 - `GET /api/alerts?limit=20&unacknowledged_only=false` - alerts.
 - `POST /api/alerts/{id}/acknowledge` - acknowledge alert.
 
+## Baseline experiments
+
+Quick comparisons (500 normal train files, 200 balanced test files) are reproducible with:
+
+```powershell
+.\.venv\Scripts\python.exe ml\compare_baselines.py --data-dir D:\samples\fan
+.\.venv\Scripts\python.exe ml\experiment_enhance.py --data-dir D:\samples\fan
+```
+
+Findings so far:
+
+- More features (110 vs 51) helped fan slightly.
+- PCA reconstruction was the best of the simple baselines on fan.
+- `RobustScaler` was slightly better than `StandardScaler` on fan quick tests.
+- Bearing and gearbox were weaker; gearbox scored below random in the quick test.
+
+These are small, unvalidated experiments. Treat them as hints, not conclusions.
+
 ## Environment variables
 
-- `STETHOS_MODEL_PATH` - override model artifact path.
+- `STETHOS_MODEL_PATH` - override model artifact path (single-model mode).
+- `STETHOS_MODEL_DIR` - directory scanned for one `*.joblib` artifact per machine.
 - `STETHOS_DB_PATH` - override SQLite DB path (useful for tests).
 
 ## Database
