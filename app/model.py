@@ -124,6 +124,18 @@ class AnomalyModel:
         }
 
 
+def _register_legacy_pickle_names() -> None:
+    """Allow artifacts saved before the class moved into app.baselines to load.
+
+    Early training runs defined PCAReconstructionModel in the training script's
+    __main__ module, so joblib recorded `__main__.PCAReconstructionModel`.
+    """
+    import __main__
+
+    if not hasattr(__main__, "PCAReconstructionModel"):
+        setattr(__main__, "PCAReconstructionModel", PCAReconstructionModel)
+
+
 def load_model(path: Path | None = None) -> AnomalyModel | None:
     """Load the artifact, or return None when no model is installed yet."""
     model_path = path or get_model_path()
@@ -135,6 +147,7 @@ def load_model(path: Path | None = None) -> AnomalyModel | None:
         )
         return None
 
+    _register_legacy_pickle_names()
     artifact = joblib.load(model_path)
     model = AnomalyModel(artifact)
     logger.info(
