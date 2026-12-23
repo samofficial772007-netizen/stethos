@@ -25,7 +25,7 @@
         <p class="eyebrow"><span class="tiny-symbol">♧</span> A STETHOSCOPE FOR MACHINES</p>
         <h1>Stethos</h1>
         <h2>Hear the fault.<br><span>Before the failure.</span></h2>
-        <p class="hero-description">Record or upload a short machine sound.<br>Get a health verdict and possible fault indicators.</p>
+        <p class="hero-description">Record or upload a short machine sound.<br>Get a Normal / Unusual verdict and an anomaly score.</p>
         <div class="steps"><span>01 / CAPTURE</span><span>02 / ANALYZE</span><span>03 / INSPECT</span></div>
       </div>
       <div class="photo-caption"><span>ACOUSTIC INSPECTION</span><strong>MOTOR / PUMP ASSEMBLY</strong></div>
@@ -62,14 +62,23 @@
     </section>
 
     <section id="results" class="results panel" hidden>
-      <div class="capture-heading"><div class="section-title"><span class="number">2</span><span>SIGNAL ANALYSIS</span></div><span class="demo-tag" id="analysisTag">BACKEND FEATURES</span></div>
+      <div class="capture-heading"><div class="section-title"><span class="number">2</span><span>SCREENING RESULT</span></div><span class="demo-tag" id="analysisTag">NO MODEL</span></div>
       <div class="result-grid">
-        <div class="health-card">
-          <span class="result-label">MACHINE HEALTH</span>
-          <div class="health-score-row"><strong id="healthScore">—</strong><span class="health-max">/100</span></div>
+        <div class="health-card" id="verdictCard">
+          <span class="result-label">ANOMALY VERDICT</span>
           <strong id="healthVerdict" class="verdict unknown">Awaiting analysis</strong>
-          <p id="healthText">The backend extracted acoustic measurements from this clip. A trained fault model is not connected yet.</p>
-          <div class="health-bar"><span id="healthBarFill"></span></div>
+          <p id="healthText">Upload a clip to compare it with normal machine sounds.</p>
+          <div class="score-grid">
+            <div>
+              <span class="result-label">ANOMALY SCORE</span>
+              <strong id="anomalyValue" class="score-value">—</strong>
+            </div>
+            <div>
+              <span class="result-label">UNUSUAL ABOVE</span>
+              <strong id="thresholdValue" class="score-value">—</strong>
+            </div>
+          </div>
+          <p class="score-hint">Higher anomaly score means more unlike the normal training baseline. A clip is Unusual when its score is above the threshold.</p>
         </div>
         <div class="metrics">
           <div><span>DURATION</span><strong id="durationValue">—</strong></div>
@@ -78,11 +87,11 @@
           <div><span>RMS LEVEL</span><strong id="rmsValue">—</strong></div>
           <div><span>SPECTRAL CENTROID</span><strong id="centroidValue">—</strong></div>
           <div><span>ZERO-CROSSING RATE</span><strong id="zcrValue">—</strong></div>
-          <div><span>ANOMALY SCORE</span><strong id="anomalyValue">—</strong></div>
           <div><span>MODEL</span><strong id="modelValue">—</strong></div>
+          <div><span>FEATURES</span><strong>128 log-mel</strong></div>
         </div>
       </div>
-      <p class="disclaimer" id="analysisDisclaimer">Prototype only: these measurements come from the FastAPI backend (librosa). No trained fault-detection model is connected yet, so nothing here diagnoses machinery.</p>
+      <p class="disclaimer" id="analysisDisclaimer">Experimental prototype: verdicts and anomaly scores are for screening only, not a certified diagnosis.</p>
     </section>
 
     <section id="alertsPanel" class="alerts panel" hidden>
@@ -100,7 +109,7 @@
     <section class="roadmap">
       <p class="eyebrow">WHERE THIS PROTOTYPE IS GOING</p>
       <div class="roadmap-grid">
-        <article class="road-card"><span class="road-number">1</span><span class="road-status">NOW</span><h3>One-shot check</h3><p>Record a short clip and get real acoustic measurements plus an experimental health score from a baseline trained on normal machine sounds.</p></article>
+        <article class="road-card"><span class="road-number">1</span><span class="road-status">NOW</span><h3>One-shot check</h3><p>Record a short clip and get acoustic measurements plus a Normal / Unusual verdict and anomaly score from a baseline trained on normal machine sounds.</p></article>
         <article class="road-card"><span class="road-number">2</span><span class="road-status">NEXT</span><h3>Stronger baseline</h3><p>Move from summary features to a small spectrogram autoencoder and validate per machine before trusting the score.</p></article>
         <article class="road-card"><span class="road-number">3</span><span class="road-status">LATER</span><h3>24/7 listening</h3><p>A sensor streams audio continuously per machine, with live dashboards and instant alerts when the sound drifts.</p></article>
       </div>

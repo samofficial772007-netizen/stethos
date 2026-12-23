@@ -1,0 +1,14 @@
+services:
+  stethos:
+    build: .
+    ports:
+      - "8000:8000"
+    environment:
+      STETHOS_DB_PATH: /data/stethos.db
+      STETHOS_MODEL_DIR: /app/models
+    volumes:
+      - stethos-data:/data
+    restart: unless-stopped
+
+volumes:
+  stethos-data:

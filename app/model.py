@@ -69,7 +69,7 @@ class AnomalyModel:
         if self.feature_names != FEATURE_NAMES:
             raise ValueError(
                 "Model feature order does not match the current pipeline. "
-                "Retrain the model with ml/train_baseline.py."
+                "Retrain the model with ml/train.py."
             )
 
         if self.score_high <= self.score_low:
@@ -84,25 +84,24 @@ class AnomalyModel:
                 f"got {vector.shape[1]}."
             )
 
-        score = float(self.model.decision_function(vector)[0])
+        raw_score = float(self.model.decision_function(vector)[0])
+        # IsolationForest returns higher values for normal sounds. Expose an
+        # anomaly score with the opposite direction: higher = more unusual.
+        anomaly_score = -raw_score
+        anomaly_threshold = -self.threshold
+        is_anomaly = raw_score < self.threshold
+        verdict = "Unusual" if is_anomaly else "Normal"
 
         span = self.score_high - self.score_low
-        health = 100.0 * (score - self.score_low) / span
+        health = 100.0 * (raw_score - self.score_low) / span
         health = float(np.clip(health, 0.0, 100.0))
-
-        if score < self.threshold:
-            status = "abnormal"
-        elif health < 40.0:
-            status = "watch"
-        else:
-            status = "healthy"
 
         evaluation_note = ""
         roc_auc = self.evaluation.get("roc_auc")
         recall = self.evaluation.get("recall")
         if roc_auc is not None and recall is not None and (roc_auc < 0.65 or recall < 0.2):
             evaluation_note = (
-                " Baseline evaluation on held-out fan data was weak "
+                f" Evaluation on held-out {self.machine_type} data was weak "
                 f"(ROC-AUC {roc_auc:.3f}, recall {recall:.3f}); treat as experimental."
             )
 
@@ -110,16 +109,19 @@ class AnomalyModel:
             "available": True,
             "model": self.model_type,
             "machine_type": self.machine_type,
-            "status": status,
-            "is_anomaly": status == "abnormal",
+            "verdict": verdict,
+            # Kept equal to verdict so existing history/API storage stays simple.
+            "status": verdict,
+            "is_anomaly": is_anomaly,
+            "anomaly_score": round(anomaly_score, 6),
+            "threshold": round(anomaly_threshold, 6),
             "health_score": round(health, 1),
-            "anomaly_score": round(score, 6),
-            "threshold": round(self.threshold, 6),
             "trained_at": self.created_at,
             "evaluation": self.evaluation,
             "note": (
-                "Relative score calibrated on normal training sounds. "
-                "Not a certified industrial diagnosis." + evaluation_note
+                "Anomaly score is higher when a sound differs more from the "
+                "normal training baseline. Not a certified industrial diagnosis."
+                + evaluation_note
             ),
         }
 
@@ -171,28 +173,38 @@ def load_models() -> dict[str, AnomalyModel]:
         return {model.machine_type: model} if model is not None else {}
 
     models: dict[str, AnomalyModel] = {}
+    selected_paths: dict[str, Path] = {}
     model_dir = get_model_dir()
 
     if not model_dir.is_dir():
         logger.warning("Model directory does not exist: %s", model_dir)
         return models
 
+    def artifact_rank(path: Path) -> int:
+        name = path.stem.lower()
+        if "_primary" in name:
+            return 0
+        if any(token in name for token in ("smoke", "quick", "valtest", "experiment", "test")):
+            return 2
+        return 1
+
     for path in sorted(model_dir.glob("*.joblib")):
         try:
             model = load_model(path)
-        except Exception:
-            logger.exception("Skipping unreadable model artifact: %s", path)
+        except Exception as error:
+            logger.warning("Skipping unreadable model artifact: %s (%s)", path, error)
             continue
         if model is None:
             continue
-        # Prefer the primary artifact name for a machine over smoke/experiment files.
         existing = models.get(model.machine_type)
         if existing is None:
             models[model.machine_type] = model
+            selected_paths[model.machine_type] = path
             continue
-        new_is_experiment = "smoke" in path.name or "quick" in path.name
-        if not new_is_experiment:
+        existing_path = selected_paths[model.machine_type]
+        if artifact_rank(path) < artifact_rank(existing_path):
             models[model.machine_type] = model
+            selected_paths[model.machine_type] = path
 
     logger.info("Loaded models for machines: %s", sorted(models))
     return models

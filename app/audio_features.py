@@ -1,12 +1,15 @@
-"""Canonical audio preprocessing and feature extraction for Stethos.
+"""Canonical audio preprocessing and log-mel feature extraction for Stethos.
 
-Training and inference must use exactly the same pipeline. Every model input
-comes from:
+Training and inference must use exactly the same pipeline. Every model input is
+built from:
 
-    load_audio() -> fix_length() -> extract_feature_vector()
+    load_audio() -> split_windows() -> extract_window_features()
 
-If those steps change, the saved model must be retrained. The feature order in
-FEATURE_NAMES is part of the model contract; never reorder it.
+A recording is split into non-overlapping 1-second windows. For each window we
+compute a 64-band log-mel spectrogram and summarize every mel band over time
+with its mean and standard deviation (64 + 64 = 128 features per window).
+
+The saved model artifact stores FEATURE_NAMES; never reorder it.
 """
 
 from __future__ import annotations
@@ -19,51 +22,38 @@ import numpy as np
 # Canonical audio format. The public dataset is 16 kHz, so the API uses the
 # same rate to avoid a train/serve mismatch.
 SAMPLE_RATE = 16_000
-CLIP_SECONDS = 5.0
-CLIP_SAMPLES = int(SAMPLE_RATE * CLIP_SECONDS)
+WINDOW_SECONDS = 1.0
+WINDOW_SAMPLES = int(SAMPLE_RATE * WINDOW_SECONDS)
 
-# Spectrogram settings.
+# The API refuses clips below this length instead of zero-padding tiny files.
+MIN_AUDIO_SECONDS = 1.0
+
+# Legacy names kept so older training/experiment scripts still import cleanly.
+CLIP_SECONDS = WINDOW_SECONDS
+CLIP_SAMPLES = WINDOW_SAMPLES
+
+# Log-mel spectrogram settings for one 1-second window.
 N_FFT = 1024
 HOP_LENGTH = 512
 N_MELS = 64
+MEL_FRAMES = 1 + WINDOW_SAMPLES // HOP_LENGTH  # 32 frames for a 1-second window
 N_MFCC = 13
-MEL_FRAMES = 1 + CLIP_SAMPLES // HOP_LENGTH  # 157 frames for a 5-second clip
 
-# Fixed feature order. This list is serialized with the model artifact.
-# Existing names must keep their order; new features are appended at the end.
+# Fixed feature order: mean of each mel band, then standard deviation of each
+# mel band. This list is serialized with the model artifact.
 FEATURE_NAMES: list[str] = [
-    "rms_mean",
-    "rms_std",
-    "spectral_centroid_mean",
-    "spectral_centroid_std",
-    "spectral_bandwidth_mean",
-    "spectral_bandwidth_std",
-    "spectral_rolloff_mean",
-    "spectral_rolloff_std",
-    "zero_crossing_rate_mean",
-    "zero_crossing_rate_std",
-    "spectral_flatness_mean",
-    "spectral_flatness_std",
+    f"logmel_band_{index:02d}_mean" for index in range(1, N_MELS + 1)
 ]
-FEATURE_NAMES += [f"mfcc_{index}_mean" for index in range(1, N_MFCC + 1)]
-FEATURE_NAMES += [f"mfcc_{index}_std" for index in range(1, N_MFCC + 1)]
-FEATURE_NAMES += [f"mfcc_delta_{index}_mean" for index in range(1, N_MFCC + 1)]
-
-# v2 additions: richer temporal/spectral statistics for better anomaly separation.
-FEATURE_NAMES += ["rms_p10", "rms_p90", "crest_factor"]
-FEATURE_NAMES += [f"mfcc_delta_{index}_std" for index in range(1, N_MFCC + 1)]
-FEATURE_NAMES += [f"mfcc_delta2_{index}_mean" for index in range(1, N_MFCC + 1)]
-FEATURE_NAMES += [f"spectral_contrast_{index}_mean" for index in range(1, 8)]
-FEATURE_NAMES += [f"spectral_contrast_{index}_std" for index in range(1, 8)]
-FEATURE_NAMES += [f"mel_band_{index}_mean" for index in range(1, 9)]
-FEATURE_NAMES += [f"mel_band_{index}_std" for index in range(1, 9)]
+FEATURE_NAMES += [
+    f"logmel_band_{index:02d}_std" for index in range(1, N_MELS + 1)
+]
 
 
 def load_audio(file_path: str | Path) -> np.ndarray:
     """Load an audio file as mono float32 at SAMPLE_RATE.
 
-    The full recording is returned. Use fix_length() for inference or
-    split_windows() for training.
+    The full recording is returned. Use split_windows() to cut it into
+    fixed 1-second windows.
     """
     path = Path(file_path)
 
@@ -88,9 +78,27 @@ def load_audio(file_path: str | Path) -> np.ndarray:
     return audio
 
 
+def validate_audio_duration(
+    audio: np.ndarray,
+    min_seconds: float = MIN_AUDIO_SECONDS,
+) -> float:
+    """Return duration in seconds, rejecting recordings that are too short."""
+    audio = np.asarray(audio, dtype=np.float32)
+    if audio.ndim != 1:
+        raise ValueError("Expected mono audio with a single dimension.")
+
+    duration = audio.size / SAMPLE_RATE
+    if duration < min_seconds:
+        raise ValueError(
+            f"Audio file is too short ({duration:.2f} seconds). "
+            f"Please provide at least {min_seconds:g} second of audio."
+        )
+    return duration
+
+
 def fix_length(
     audio: np.ndarray,
-    length: int = CLIP_SAMPLES,
+    length: int = WINDOW_SAMPLES,
 ) -> np.ndarray:
     """Return exactly `length` samples: centre-crop if long, zero-pad if short."""
     audio = np.asarray(audio, dtype=np.float32)
@@ -111,13 +119,16 @@ def fix_length(
 
 def split_windows(
     audio: np.ndarray,
-    length: int = CLIP_SAMPLES,
+    length: int = WINDOW_SAMPLES,
 ) -> np.ndarray:
-    """Split a recording into non-overlapping fixed-length windows.
+    """Split a recording into non-overlapping 1-second windows.
 
     A short final window is zero-padded. Returns shape (n_windows, length).
     """
     audio = np.asarray(audio, dtype=np.float32)
+
+    if audio.ndim != 1:
+        raise ValueError("Expected mono audio with a single dimension.")
 
     if audio.size == 0:
         raise ValueError("Cannot split an empty audio signal.")
@@ -133,99 +144,44 @@ def split_windows(
     return np.stack(windows)
 
 
-def _compute_feature_arrays(audio: np.ndarray) -> dict[str, np.ndarray]:
-    """Compute frame-level acoustic arrays for one fixed-length clip.
+def extract_mel_spectrogram(audio: np.ndarray) -> np.ndarray:
+    """Return log-mel (dB) for one 1-second window: (N_MELS, MEL_FRAMES).
 
-    The STFT is computed once and reused by every spectral feature. Calling
-    each librosa function with `y=` would recompute it four or five times.
+    The input is centre-cropped or zero-padded to exactly one window.
     """
-    stft = librosa.stft(audio, n_fft=N_FFT, hop_length=HOP_LENGTH)
-    magnitude = np.abs(stft)
-    power = magnitude ** 2
-
-    rms = librosa.feature.rms(S=magnitude, frame_length=N_FFT)[0]
-    centroid = librosa.feature.spectral_centroid(
-        S=magnitude, sr=SAMPLE_RATE
-    )[0]
-    bandwidth = librosa.feature.spectral_bandwidth(
-        S=magnitude, sr=SAMPLE_RATE
-    )[0]
-    rolloff = librosa.feature.spectral_rolloff(
-        S=magnitude, sr=SAMPLE_RATE
-    )[0]
-    zero_crossing = librosa.feature.zero_crossing_rate(
-        audio, frame_length=N_FFT, hop_length=HOP_LENGTH
-    )[0]
-    flatness = librosa.feature.spectral_flatness(S=magnitude)[0]
-
+    window = fix_length(audio, WINDOW_SAMPLES)
     mel = librosa.feature.melspectrogram(
-        S=power, sr=SAMPLE_RATE, n_mels=N_MELS
+        y=window,
+        sr=SAMPLE_RATE,
+        n_fft=N_FFT,
+        hop_length=HOP_LENGTH,
+        n_mels=N_MELS,
+        power=2.0,
     )
-    mel_db = librosa.power_to_db(mel)
-    mfcc = librosa.feature.mfcc(S=mel_db, n_mfcc=N_MFCC)
-    mfcc_delta = librosa.feature.delta(mfcc)
-    mfcc_delta2 = librosa.feature.delta(mfcc, order=2)
-    contrast = librosa.feature.spectral_contrast(S=magnitude, sr=SAMPLE_RATE)
+    mel_db = np.asarray(
+        librosa.power_to_db(mel, ref=1.0, top_db=None),
+        dtype=np.float32,
+    )
 
-    mel_band_edges = np.linspace(0, N_MELS, 9, dtype=int)
-    mel_bands = np.stack([
-        np.mean(mel_db[start:end], axis=0)
-        for start, end in zip(mel_band_edges[:-1], mel_band_edges[1:])
-    ])
+    if mel_db.shape != (N_MELS, MEL_FRAMES):
+        raise ValueError(
+            "Unexpected mel spectrogram shape: "
+            f"{mel_db.shape} vs {(N_MELS, MEL_FRAMES)}"
+        )
 
-    return {
-        "rms": rms,
-        "spectral_centroid": centroid,
-        "spectral_bandwidth": bandwidth,
-        "spectral_rolloff": rolloff,
-        "zero_crossing_rate": zero_crossing,
-        "spectral_flatness": flatness,
-        "mfcc": mfcc,
-        "mfcc_delta": mfcc_delta,
-        "mfcc_delta2": mfcc_delta2,
-        "contrast": contrast,
-        "mel_bands": mel_bands,
-    }
+    if not np.all(np.isfinite(mel_db)):
+        raise ValueError("Log-mel spectrogram produced invalid values.")
+
+    return mel_db
 
 
-def extract_feature_vector(audio: np.ndarray) -> np.ndarray:
-    """Return the fixed-order float32 vector consumed by the ML model."""
-    clip = fix_length(audio)
-    arrays = _compute_feature_arrays(clip)
-
-    values: list[float] = []
-
-    for name in (
-        "rms",
-        "spectral_centroid",
-        "spectral_bandwidth",
-        "spectral_rolloff",
-        "zero_crossing_rate",
-        "spectral_flatness",
-    ):
-        values.append(float(np.mean(arrays[name])))
-        values.append(float(np.std(arrays[name])))
-
-    values.extend(float(np.mean(row)) for row in arrays["mfcc"])
-    values.extend(float(np.std(row)) for row in arrays["mfcc"])
-    values.extend(float(np.mean(row)) for row in arrays["mfcc_delta"])
-
-    # v2 additions (appended to preserve existing feature order).
-    rms = arrays["rms"]
-    values.append(float(np.percentile(rms, 10)))
-    values.append(float(np.percentile(rms, 90)))
-    peak = float(np.max(np.abs(clip)))
-    rms_total = float(np.sqrt(np.mean(np.square(clip))) + 1e-12)
-    values.append(peak / rms_total)
-
-    values.extend(float(np.std(row)) for row in arrays["mfcc_delta"])
-    values.extend(float(np.mean(row)) for row in arrays["mfcc_delta2"])
-    values.extend(float(np.mean(row)) for row in arrays["contrast"])
-    values.extend(float(np.std(row)) for row in arrays["contrast"])
-    values.extend(float(np.mean(row)) for row in arrays["mel_bands"])
-    values.extend(float(np.std(row)) for row in arrays["mel_bands"])
-
-    vector = np.asarray(values, dtype=np.float32)
+def extract_window_features(window: np.ndarray) -> np.ndarray:
+    """Return the 128-value feature vector for one 1-second window."""
+    mel_db = extract_mel_spectrogram(window)
+    vector = np.concatenate([
+        np.mean(mel_db, axis=1),
+        np.std(mel_db, axis=1),
+    ]).astype(np.float32)
 
     if vector.shape != (len(FEATURE_NAMES),):
         raise ValueError(
@@ -239,32 +195,77 @@ def extract_feature_vector(audio: np.ndarray) -> np.ndarray:
     return vector
 
 
+def extract_feature_vectors(audio: np.ndarray) -> np.ndarray:
+    """Return one 128-value feature vector per 1-second window.
+
+    Shape is (n_windows, len(FEATURE_NAMES)). Use this for training and
+    window-level evaluation.
+    """
+    windows = split_windows(audio)
+    return np.stack([extract_window_features(window) for window in windows])
+
+
+def extract_feature_vector(audio: np.ndarray) -> np.ndarray:
+    """Return one fixed-order vector per recording for single-vector scoring.
+
+    It is the mean of the 1-second window vectors. Window-level callers can use
+    extract_feature_vectors() directly.
+    """
+    vectors = extract_feature_vectors(audio)
+    return np.mean(vectors, axis=0).astype(np.float32)
+
+
 def summarize_audio(audio: np.ndarray) -> dict:
     """Return the human-readable summary used by the frontend.
 
-    The keys are kept stable because static/script.js reads them directly.
+    These numbers are for display only; the model consumes the log-mel window
+    features above. The keys are kept stable because static/script.js reads
+    them directly.
     """
     audio = np.asarray(audio, dtype=np.float32)
-    clip = fix_length(audio)
-    arrays = _compute_feature_arrays(clip)
+    if audio.ndim != 1:
+        raise ValueError("Expected mono audio with a single dimension.")
+    if audio.size == 0:
+        raise ValueError("The audio file contains no usable audio.")
+
+    magnitude = np.abs(librosa.stft(audio, n_fft=N_FFT, hop_length=HOP_LENGTH))
+    rms = librosa.feature.rms(S=magnitude, frame_length=N_FFT)[0]
+    centroid = librosa.feature.spectral_centroid(
+        S=magnitude, sr=SAMPLE_RATE
+    )[0]
+    bandwidth = librosa.feature.spectral_bandwidth(
+        S=magnitude, sr=SAMPLE_RATE
+    )[0]
+    rolloff = librosa.feature.spectral_rolloff(
+        S=magnitude, sr=SAMPLE_RATE
+    )[0]
+    zero_crossing = librosa.feature.zero_crossing_rate(
+        audio, frame_length=N_FFT, hop_length=HOP_LENGTH
+    )[0]
+    mel = librosa.feature.melspectrogram(
+        y=audio,
+        sr=SAMPLE_RATE,
+        n_fft=N_FFT,
+        hop_length=HOP_LENGTH,
+        n_mels=N_MELS,
+        power=2.0,
+    )
+    mel_db = librosa.power_to_db(mel, ref=1.0, top_db=None)
+    mfcc = librosa.feature.mfcc(S=mel_db, n_mfcc=N_MFCC)
 
     features = {
         "duration_seconds": round(audio.size / SAMPLE_RATE, 3),
         "sample_rate": SAMPLE_RATE,
-        "rms_mean": float(np.mean(arrays["rms"])),
-        "rms_std": float(np.std(arrays["rms"])),
-        "spectral_centroid_mean": float(np.mean(arrays["spectral_centroid"])),
-        "spectral_bandwidth_mean": float(np.mean(arrays["spectral_bandwidth"])),
-        "spectral_rolloff_mean": float(np.mean(arrays["spectral_rolloff"])),
-        "zero_crossing_rate_mean": float(
-            np.mean(arrays["zero_crossing_rate"])
-        ),
+        "rms_mean": float(np.mean(rms)),
+        "rms_std": float(np.std(rms)),
+        "spectral_centroid_mean": float(np.mean(centroid)),
+        "spectral_bandwidth_mean": float(np.mean(bandwidth)),
+        "spectral_rolloff_mean": float(np.mean(rolloff)),
+        "zero_crossing_rate_mean": float(np.mean(zero_crossing)),
     }
 
     for index in range(N_MFCC):
-        features[f"mfcc_{index + 1}_mean"] = float(
-            np.mean(arrays["mfcc"][index])
-        )
+        features[f"mfcc_{index + 1}_mean"] = float(np.mean(mfcc[index]))
 
     if not all(np.isfinite(value) for value in features.values()):
         raise ValueError("Feature extraction produced invalid values.")
@@ -277,40 +278,20 @@ def extract_audio_features(file_path: str | Path) -> dict:
     return summarize_audio(load_audio(file_path))
 
 
-def extract_mel_spectrogram(audio: np.ndarray) -> np.ndarray:
-    """Return a fixed-shape log-mel spectrogram: (N_MELS, MEL_FRAMES)."""
-    clip = fix_length(audio)
-    mel = librosa.feature.melspectrogram(
-        y=clip,
-        sr=SAMPLE_RATE,
-        n_fft=N_FFT,
-        hop_length=HOP_LENGTH,
-        n_mels=N_MELS,
-        power=2.0,
-    )
-    mel_db = np.asarray(librosa.power_to_db(mel, ref=np.max), dtype=np.float32)
-
-    if mel_db.shape != (N_MELS, MEL_FRAMES):
-        raise ValueError(
-            "Unexpected mel spectrogram shape: "
-            f"{mel_db.shape} vs {(N_MELS, MEL_FRAMES)}"
-        )
-
-    return mel_db
-
-
 def get_feature_schema() -> dict:
     """Return the serializable description of the preprocessing contract."""
     return {
-        "version": 1,
+        "version": 2,
+        "feature_type": "log_mel_band_mean_std",
         "sample_rate": SAMPLE_RATE,
-        "clip_seconds": CLIP_SECONDS,
-        "clip_samples": CLIP_SAMPLES,
+        "window_seconds": WINDOW_SECONDS,
+        "window_samples": WINDOW_SAMPLES,
+        "min_audio_seconds": MIN_AUDIO_SECONDS,
         "n_fft": N_FFT,
         "hop_length": HOP_LENGTH,
         "n_mels": N_MELS,
-        "n_mfcc": N_MFCC,
         "mel_frames": MEL_FRAMES,
         "mel_shape": [N_MELS, MEL_FRAMES],
+        "feature_count": len(FEATURE_NAMES),
         "feature_names": FEATURE_NAMES,
     }

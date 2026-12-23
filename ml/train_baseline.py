@@ -106,7 +106,16 @@ def parse_args() -> argparse.Namespace:
         "--threshold-percentile",
         type=float,
         default=1.0,
-        help="Percent of normal training windows allowed below the threshold.",
+        help="Percent of normal validation windows allowed below the threshold.",
+    )
+    parser.add_argument(
+        "--validation-fraction",
+        type=float,
+        default=0.1,
+        help=(
+            "Fraction of normal training files held out to calibrate the "
+            "threshold honestly (0 disables)."
+        ),
     )
     parser.add_argument(
         "--no-scaler",
@@ -207,9 +216,23 @@ def main() -> int:
         print(f"ERROR: no training WAV files found under {train_dir}", file=sys.stderr)
         return 1
 
+    # Hold out normal files to calibrate the threshold out-of-sample. Using
+    # in-sample training scores makes the threshold too strict and crushes recall.
+    calibration_files: list[Path] = []
+    fit_files = train_files
+    if args.validation_fraction > 0 and len(train_files) >= 20:
+        rng = np.random.default_rng(args.seed)
+        indices = rng.permutation(len(train_files))
+        n_calibration = max(1, int(len(train_files) * args.validation_fraction))
+        calibration_set = set(indices[:n_calibration].tolist())
+        fit_files = [p for i, p in enumerate(train_files) if i not in calibration_set]
+        calibration_files = [p for i, p in enumerate(train_files) if i in calibration_set]
+
     print(f"machine:    {args.machine}")
     print(f"data:       {data_dir}")
     print(f"train files:{len(train_files)}")
+    print(f"fit files:  {len(fit_files)}")
+    print(f"cal files:  {len(calibration_files)}")
     print(f"test files: {len(test_files)}")
     print()
 
@@ -218,19 +241,19 @@ def main() -> int:
     train_vectors: list[np.ndarray] = []
     skipped_train = 0
 
-    for index, path in enumerate(train_files, start=1):
+    for index, path in enumerate(fit_files, start=1):
         try:
             train_vectors.append(extract_windows(path))
         except Exception as error:  # corrupt or unreadable file
             skipped_train += 1
             print(f"  skip {path.name}: {error}", file=sys.stderr)
 
-        if index % 100 == 0 or index == len(train_files):
+        if index % 100 == 0 or index == len(fit_files):
             elapsed = time.perf_counter() - started
             rate = index / elapsed if elapsed > 0 else 0.0
-            remaining = (len(train_files) - index) / rate if rate > 0 else 0.0
+            remaining = (len(fit_files) - index) / rate if rate > 0 else 0.0
             print(
-                f"  features {index}/{len(train_files)} files "
+                f"  features {index}/{len(fit_files)} files "
                 f"({elapsed:.1f}s elapsed, ~{format_duration(remaining)} left)"
             )
 
@@ -242,19 +265,32 @@ def main() -> int:
     print()
     print(f"training matrix: {x_train.shape[0]} windows x {x_train.shape[1]} features")
 
+    calibration_vectors: list[np.ndarray] = []
+    for path in calibration_files:
+        try:
+            calibration_vectors.append(extract_windows(path))
+        except Exception as error:
+            print(f"  skip calibration {path.name}: {error}", file=sys.stderr)
+
     model, model_type = build_model(args)
     model.fit(x_train)
 
-    train_scores = model.decision_function(x_train)
-    threshold = float(np.percentile(train_scores, args.threshold_percentile))
-    median_score = float(np.median(train_scores))
-    high_score = float(np.percentile(train_scores, 95))
+    if calibration_vectors:
+        x_calibration = np.vstack(calibration_vectors)
+        calibration_scores = model.decision_function(x_calibration)
+    else:
+        x_calibration = x_train
+        calibration_scores = model.decision_function(x_train)
+
+    threshold = float(np.percentile(calibration_scores, args.threshold_percentile))
+    median_score = float(np.median(calibration_scores))
+    high_score = float(np.percentile(calibration_scores, 95))
 
     if high_score <= threshold:
         high_score = max(median_score, threshold + 1e-6)
 
     print(
-        "training score range: "
+        "calibration score range: "
         f"p01={threshold:.6f} median={median_score:.6f} p95={high_score:.6f}"
     )
 
@@ -366,9 +402,13 @@ def main() -> int:
         },
         "training": {
             "files": len(train_files),
+            "fit_files": len(fit_files),
+            "calibration_files": len(calibration_files),
             "windows": int(x_train.shape[0]),
+            "calibration_windows": int(x_calibration.shape[0]),
             "skipped_files": skipped_train,
             "threshold_percentile": args.threshold_percentile,
+            "validation_fraction": args.validation_fraction,
             "n_estimators": args.n_estimators,
             "scaled": not args.no_scaler,
             "model_type": args.model_type,

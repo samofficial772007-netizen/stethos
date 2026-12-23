@@ -185,7 +185,12 @@ async function toWavFile(file) {
 
   const context = new AudioContextClass();
   try {
-    const audioBuffer = await context.decodeAudioData(await file.arrayBuffer());
+    let audioBuffer;
+    try {
+      audioBuffer = await context.decodeAudioData(await file.arrayBuffer());
+    } catch {
+      throw new Error('Could not read this audio file. Please upload a valid WAV file (or a standard MP3/M4A/OGG/WebM clip).');
+    }
     const blob = encodeWav(audioBuffer);
     return new File([blob], file.name.replace(/\.[^.]+$/, '') + '.wav', { type: 'audio/wav' });
   } finally {
@@ -199,11 +204,17 @@ function formatDbfs(rms) {
 }
 
 const STATUS_LABELS = {
+  normal: 'Normal',
+  unusual: 'Unusual',
   healthy: 'Healthy',
   watch: 'Monitor',
   abnormal: 'Abnormal',
-  unknown: 'Unscored'
+  unknown: 'Unknown'
 };
+
+function statusKey(value) {
+  return String(value || 'unknown').trim().toLowerCase();
+}
 
 function escapeHtml(value) {
   return String(value).replace(/[&<>"']/g, character => ({
@@ -219,7 +230,6 @@ function renderAnalysis(data) {
   const features = data.features;
   const analysis = data.analysis || {};
   const available = analysis.available === true;
-  const score = available ? Number(analysis.health_score) : null;
 
   document.getElementById('durationValue').textContent = `${features.duration_seconds.toFixed(2)} sec`;
   document.getElementById('sampleRateValue').textContent = `${Math.round(features.sample_rate).toLocaleString()} Hz`;
@@ -228,43 +238,39 @@ function renderAnalysis(data) {
   document.getElementById('centroidValue').textContent = `${Math.round(features.spectral_centroid_mean).toLocaleString()} Hz`;
   document.getElementById('zcrValue').textContent = `${(features.zero_crossing_rate_mean * 100).toFixed(1)}%`;
 
-  const healthScore = document.getElementById('healthScore');
+  const card = document.getElementById('verdictCard');
   const verdict = document.getElementById('healthVerdict');
   const healthText = document.getElementById('healthText');
-  const bar = document.getElementById('healthBarFill');
   const tag = document.getElementById('analysisTag');
   const disclaimer = document.getElementById('analysisDisclaimer');
   const anomalyValue = document.getElementById('anomalyValue');
+  const thresholdValue = document.getElementById('thresholdValue');
   const modelValue = document.getElementById('modelValue');
 
-  if (available && Number.isFinite(score)) {
-    const status = analysis.status || 'unknown';
-    const rawScore = Number(analysis.anomaly_score);
+  if (available) {
+    const verdictText = analysis.verdict || analysis.status || 'Unknown';
+    const key = statusKey(verdictText);
+    const anomalyScore = Number(analysis.anomaly_score);
+    const threshold = Number(analysis.threshold);
 
-    healthScore.textContent = Math.round(score);
-    verdict.textContent = STATUS_LABELS[status] || status;
-    verdict.className = `verdict ${status}`;
-    const note = analysis.note || `The model compared this clip with normal ${analysis.machine_type || 'machine'} sounds. Health is relative to that training baseline, not a certified diagnosis.`;
-    healthText.textContent = note;
-    bar.style.width = `${Math.max(0, Math.min(100, score))}%`;
-    bar.style.background = status === 'healthy'
-      ? 'var(--color-success)'
-      : status === 'watch'
-        ? 'var(--color-accent)'
-        : 'var(--color-danger)';
+    verdict.textContent = verdictText;
+    verdict.className = `verdict ${key}`;
+    card.className = `health-card is-${key}`;
+    healthText.textContent = analysis.note || `This clip was compared with normal ${analysis.machine_type || 'machine'} sounds. This is not a certified diagnosis.`;
+    anomalyValue.textContent = Number.isFinite(anomalyScore) ? anomalyScore.toFixed(3) : '—';
+    thresholdValue.textContent = Number.isFinite(threshold) ? threshold.toFixed(3) : '—';
     tag.textContent = `MODEL: ${(analysis.model || 'ISOLATION FOREST').toUpperCase()}`;
-    disclaimer.textContent = analysis.note || 'Prototype only: the health score is calibrated on normal training recordings. It is not a validated industrial diagnosis.';
-    anomalyValue.textContent = Number.isFinite(rawScore) ? rawScore.toFixed(3) : '—';
+    disclaimer.textContent = 'Experimental prototype: this verdict comes from a model trained only on normal sounds and is not a certified diagnosis.';
     modelValue.textContent = analysis.model || 'Isolation Forest';
   } else {
-    healthScore.textContent = '—';
     verdict.textContent = 'Measurements only';
     verdict.className = 'verdict unknown';
-    healthText.textContent = 'The backend extracted acoustic measurements. No trained model is installed, so no health verdict is available.';
-    bar.style.width = '0%';
-    tag.textContent = 'BACKEND FEATURES';
-    disclaimer.textContent = 'Prototype only: these measurements come from the FastAPI backend (librosa). No trained fault-detection model is connected yet.';
+    card.className = 'health-card';
+    healthText.textContent = 'The backend extracted acoustic measurements. No trained model is installed, so no Normal / Unusual verdict is available.';
     anomalyValue.textContent = '—';
+    thresholdValue.textContent = '—';
+    tag.textContent = 'NO MODEL';
+    disclaimer.textContent = 'Experimental prototype: acoustic measurements only. No trained screening model is connected yet.';
     modelValue.textContent = 'Not loaded';
   }
 
@@ -286,13 +292,18 @@ async function loadHistory() {
     }
 
     list.innerHTML = items.map(item => {
-      const status = item.status || 'unknown';
-      const score = item.health_score == null ? '—' : Math.round(item.health_score);
+      const status = item.status || 'Unknown';
+      const statusClass = statusKey(status);
+      const label = STATUS_LABELS[statusClass] || status;
+      const scoreValue = Number(item.anomaly_score);
+      const score = item.anomaly_score == null || !Number.isFinite(scoreValue)
+        ? '—'
+        : scoreValue.toFixed(3);
       const when = new Date(item.created_at).toLocaleString();
       return `<div class="history-item">
         <div><strong>${escapeHtml(item.filename)}</strong><span>${escapeHtml(when)} · ${escapeHtml(item.machine_type || 'unknown')}</span></div>
-        <span class="history-status ${escapeHtml(status)}">${escapeHtml(STATUS_LABELS[status] || status)}</span>
-        <span class="history-score">${score}</span>
+        <span class="history-status ${escapeHtml(statusClass)}">${escapeHtml(label)}</span>
+        <span class="history-score" title="Anomaly score (higher = more unusual)">${score}</span>
       </div>`;
     }).join('');
   } catch {
@@ -369,7 +380,7 @@ analyzeBtn.addEventListener('click', async () => {
     await loadHistory();
     await loadAlerts();
     setStatus('ANALYSIS COMPLETE');
-    setMessage('Analysis complete. The health score is relative to the normal training baseline.');
+    setMessage('Analysis complete. The Normal / Unusual verdict and anomaly score are relative to normal training sounds, not a certified diagnosis.');
   } catch (error) {
     setStatus('ANALYSIS FAILED');
     setMessage(error.message || 'Could not analyze this audio. Please try again.', true);

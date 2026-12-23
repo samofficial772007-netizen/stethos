@@ -21,7 +21,9 @@ sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from app.audio_features import (  # noqa: E402
     FEATURE_NAMES,
     SAMPLE_RATE,
+    WINDOW_SECONDS,
     extract_feature_vector,
+    extract_feature_vectors,
     extract_mel_spectrogram,
     get_feature_schema,
     load_audio,
@@ -43,6 +45,7 @@ def main() -> int:
 
     try:
         audio = load_audio(args.audio_file)
+        windows = extract_feature_vectors(audio)
         vector = extract_feature_vector(audio)
         mel = extract_mel_spectrogram(audio)
     except (FileNotFoundError, ValueError) as error:
@@ -51,7 +54,8 @@ def main() -> int:
 
     print(f"file:      {args.audio_file}")
     print(f"duration:  {audio.size / SAMPLE_RATE:.2f} s")
-    print(f"vector:    shape={vector.shape} dtype={vector.dtype}")
+    print(f"windows:   {windows.shape[0]} x {WINDOW_SECONDS:g} s")
+    print(f"vector:    shape={vector.shape} dtype={vector.dtype} (mean of window vectors)")
     print()
     print("feature values (fixed order):")
 
@@ -60,7 +64,7 @@ def main() -> int:
 
     print()
     print(
-        f"mel:       shape={mel.shape} "
+        f"mel:       one {WINDOW_SECONDS:g} s window, shape={mel.shape} "
         f"min={mel.min():.2f} dB max={mel.max():.2f} dB"
     )
 
